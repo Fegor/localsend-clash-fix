@@ -53,8 +53,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete "${{ inputs.tag }}" --yes || true
+          gh release delete "${{ inputs.tag }}" --repo "${{ github.repository }}" --yes || true
           gh release create "${{ inputs.tag }}" release-assets/* \
+            --repo "${{ github.repository }}" \
+            --target main \
             --title "LocalSend 1.19.2 (Clash Verge / TUN / VPN Fix)" \
             --notes "Custom build based on LocalSend v1.19.2 with fixes for Clash Verge TUN/System Proxy and Android VPN:
           - Auto-skip proxy TUN (Meta/Clash/Mihomo/Wintun/tun0/utun, 198.18.0.0/15) and APIPA (169.254.0.0/16) interfaces
