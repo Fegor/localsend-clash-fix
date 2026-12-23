@@ -10,6 +10,7 @@ import 'package:localsend_app/pages/home_page_controller.dart';
 import 'package:localsend_app/pages/receive_history_page.dart';
 import 'package:localsend_app/pages/web_share_page.dart';
 import 'package:localsend_app/provider/animation_provider.dart';
+import 'package:localsend_app/provider/auto_photo_sync_provider.dart';
 import 'package:localsend_app/provider/favorites_provider.dart';
 import 'package:localsend_app/provider/local_ip_provider.dart';
 import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
@@ -20,6 +21,7 @@ import 'package:localsend_app/provider/whats_new_provider.dart';
 import 'package:localsend_app/util/device_type_ext.dart';
 import 'package:localsend_app/util/favorites.dart';
 import 'package:localsend_app/util/ip_helper.dart';
+import 'package:localsend_app/util/native/open_folder.dart';
 import 'package:localsend_app/widget/animations/initial_fade_transition.dart';
 import 'package:localsend_app/widget/column_list_view.dart';
 import 'package:localsend_app/widget/custom_icon_button.dart';
@@ -293,6 +295,7 @@ class _ReceiveTabState extends State<ReceiveTab> with Refena {
     final localIps = context.watch(localIpProvider.select((s) => s.localIps));
     final nearbyDevices = context.watch(nearbyDevicesProvider.select((s) => s.devices)).values.where((d) => d.ip != null).toList();
     final favorites = context.watch(favoritesProvider);
+    final autoSync = context.watch(autoPhotoSyncProvider);
     final readyDevices = nearbyDevices.where((d) => d.download || _probedReadyFingerprints.contains(d.fingerprint)).toList();
 
     return Stack(
@@ -337,6 +340,21 @@ class _ReceiveTabState extends State<ReceiveTab> with Refena {
                             textAlign: TextAlign.center,
                           ),
                         ),
+                        if (autoSync.running)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 22),
+                            child: _AutoPhotoSyncCard(
+                              state: autoSync,
+                              onApprove: () => unawaited(ref.notifier(autoPhotoSyncProvider).approvePendingClient()),
+                              onReject: () => ref.notifier(autoPhotoSyncProvider).rejectPendingClient(),
+                              onRequestPermission: () => unawaited(ref.notifier(autoPhotoSyncProvider).requestAndroidPhotoPermission()),
+                              onSyncNow: () => unawaited(ref.notifier(autoPhotoSyncProvider).syncNow()),
+                              onOpenFolder: () => unawaited(() async {
+                                final dir = await ref.notifier(autoPhotoSyncProvider).getDestinationDir();
+                                await openFolder(folderPath: dir);
+                              }()),
+                            ),
+                          ),
                         AnimatedSize(
                           duration: const Duration(milliseconds: 260),
                           curve: Curves.easeOutCubic,
@@ -405,6 +423,261 @@ class _ReceiveTabState extends State<ReceiveTab> with Refena {
           toggleAdvanced: _toggleAdvanced,
         ),
       ],
+    );
+  }
+}
+
+class _AutoPhotoSyncCard extends StatelessWidget {
+  final AutoPhotoSyncState state;
+  final VoidCallback onApprove;
+  final VoidCallback onReject;
+  final VoidCallback onRequestPermission;
+  final VoidCallback onSyncNow;
+  final VoidCallback onOpenFolder;
+
+  const _AutoPhotoSyncCard({
+    required this.state,
+    required this.onApprove,
+    required this.onReject,
+    required this.onRequestPermission,
+    required this.onSyncNow,
+    required this.onOpenFolder,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
+    // Android: one-time pairing approval card when a new PC connects.
+    final pending = state.pendingPairing;
+    if (state.isAndroidServer && pending != null) {
+      return ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 440),
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: colors.primaryContainer.withValues(alpha: 0.78),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: colors.primary.withValues(alpha: 0.3)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.photo_library_rounded, color: colors.primary, size: 22),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      '允许 ${pending.alias} 自动同步照片？',
+                      style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '只需授权一次。之后回到办公室连接同一 Wi-Fi，电脑将自动静默拉取新照片，无需任何操作。',
+                style: textTheme.bodySmall?.copyWith(color: colors.onPrimaryContainer.withValues(alpha: 0.85)),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(onPressed: onReject, child: const Text('拒绝')),
+                  const SizedBox(width: 8),
+                  FilledButton(onPressed: onApprove, child: const Text('始终允许')),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // Android: missing media permission prompt.
+    if (state.isAndroidServer && !state.hasPhotoPermission) {
+      return ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 440),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            color: colors.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.photo_camera_outlined, color: colors.primary, size: 22),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  '授予相册权限即可开启回办公室自动同步照片',
+                  style: textTheme.bodySmall,
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.tonal(onPressed: onRequestPermission, child: const Text('授权')),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // Desktop: waiting for one-time tap on phone.
+    if (!state.isAndroidServer && state.waitingApprovalPhoneAlias != null) {
+      return ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 440),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          decoration: BoxDecoration(
+            color: colors.primaryContainer.withValues(alpha: 0.65),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: colors.primary.withValues(alpha: 0.25)),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.touch_app_rounded, color: colors.primary, size: 22),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  '请在手机「${state.waitingApprovalPhoneAlias}」上点一次「始终允许」，之后永久全自动同步。',
+                  style: textTheme.bodySmall?.copyWith(color: colors.onPrimaryContainer),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // Desktop: actively syncing photos in the background.
+    if (!state.isAndroidServer && state.isSyncing) {
+      final progress = state.currentBatchTotal > 0 ? (state.currentBatchIndex / state.currentBatchTotal).clamp(0.0, 1.0) : null;
+      return ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 440),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          decoration: BoxDecoration(
+            color: colors.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    '正在自动同步照片 (${state.currentBatchIndex}/${state.currentBatchTotal})',
+                    style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: colors.primary),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(value: progress, minHeight: 5),
+              ),
+              if (state.currentFileName.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  state.currentFileName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+
+    // Calm idle status pill on both Android and Desktop.
+    final String title;
+    if (state.isAndroidServer) {
+      title = state.trustedClientCount > 0 ? '自动照片同步已就绪' : '自动照片同步待配对';
+    } else {
+      title = '自动相册同步运行中';
+    }
+
+    final String subtitle;
+    if (state.notice != null) {
+      subtitle = state.notice!;
+    } else if (state.isAndroidServer) {
+      if (state.totalSyncedCount > 0) {
+        subtitle = '本次已同步 ${state.totalSyncedCount} 张照片至 ${state.lastPeerAlias ?? '电脑'}';
+      } else if (state.trustedClientCount > 0) {
+        subtitle = '回到同一 Wi-Fi 后将自动同步新照片';
+      } else {
+        subtitle = '电脑端打开 LocalSend 后将自动发起一次性授权';
+      }
+    } else {
+      if (state.totalSyncedCount > 0) {
+        final suffix = state.lastPeerAlias != null ? ' · ${state.lastPeerAlias}' : '';
+        subtitle = '已自动保存 ${state.totalSyncedCount} 张照片$suffix';
+      } else {
+        subtitle = '手机连入同一 Wi-Fi 后将自动把新照片同步到保存文件夹';
+      }
+    }
+
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 440),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          color: colors.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 9,
+              height: 9,
+              decoration: const BoxDecoration(
+                color: Colors.green,
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+            if (!state.isAndroidServer) ...[
+              IconButton(
+                tooltip: '立即检查同步',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.sync_rounded, size: 20),
+                onPressed: onSyncNow,
+              ),
+              IconButton(
+                tooltip: '打开保存文件夹',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.folder_open_rounded, size: 20),
+                onPressed: onOpenFolder,
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

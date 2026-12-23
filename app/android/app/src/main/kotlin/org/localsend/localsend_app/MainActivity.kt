@@ -1,8 +1,10 @@
 package org.localsend.localsend_app
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ContentResolver
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -18,6 +20,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.Settings
 import android.webkit.MimeTypeMap
 import io.flutter.embedding.android.FlutterActivity
@@ -38,6 +41,7 @@ private const val REQUEST_CODE_PICK_DIRECTORY = 1
 private const val REQUEST_CODE_PICK_DIRECTORY_PATH = 2
 private const val REQUEST_CODE_PICK_FILE = 3
 private const val REQUEST_CODE_LOCAL_NETWORK = 4
+private const val REQUEST_CODE_PHOTO_PERMISSION = 5
 
 // Not available as a constant in compileSdk 36.
 private const val PERMISSION_ACCESS_LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
@@ -46,6 +50,7 @@ private const val API_LEVEL_ANDROID_17 = 37
 class MainActivity : FlutterActivity() {
     private var pendingResult: MethodChannel.Result? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
+    private var pendingPhotoPermissionResult: MethodChannel.Result? = null
     private var multicastLock: WifiManager.MulticastLock? = null
     private var lanNetworkCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile
@@ -295,6 +300,29 @@ class MainActivity : FlutterActivity() {
                     }
                 }
 
+                "hasPhotoPermission" -> {
+                    result.success(hasPhotoPermission())
+                }
+
+                "requestPhotoPermission" -> {
+                    if (hasPhotoPermission()) {
+                        result.success(true)
+                    } else {
+                        pendingPhotoPermissionResult = result
+                        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            Manifest.permission.READ_MEDIA_IMAGES
+                        } else {
+                            Manifest.permission.READ_EXTERNAL_STORAGE
+                        }
+                        requestPermissions(arrayOf(perm), REQUEST_CODE_PHOTO_PERMISSION)
+                    }
+                }
+
+                "listCameraPhotos" -> {
+                    val sinceMillis = (call.argument<Number>("sinceMillis")?.toLong()) ?: 0L
+                    result.success(listCameraPhotos(sinceMillis))
+                }
+
                 else -> result.notImplemented()
             }
         }
@@ -308,11 +336,117 @@ class MainActivity : FlutterActivity() {
         return checkSelfPermission(PERMISSION_ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
     }
 
+    private fun hasPhotoPermission(): Boolean {
+        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_IMAGES
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        return checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED
+    }
+
+    @Suppress("DEPRECATION")
+    private fun listCameraPhotos(sinceMillis: Long): List<Map<String, Any?>> {
+        if (!hasPhotoPermission()) {
+            return emptyList()
+        }
+
+        val photos = mutableListOf<Map<String, Any?>>()
+        val uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val hasRelativePath = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+
+        val projection = mutableListOf(
+            MediaStore.Images.Media._ID,
+            MediaStore.Images.Media.DISPLAY_NAME,
+            MediaStore.Images.Media.SIZE,
+            MediaStore.Images.Media.DATE_MODIFIED,
+            MediaStore.Images.Media.DATE_TAKEN,
+            MediaStore.Images.Media.DATA,
+        )
+        if (hasRelativePath) {
+            projection.add(MediaStore.Images.Media.RELATIVE_PATH)
+        }
+
+        val selectionParts = mutableListOf<String>()
+        selectionParts.add("${MediaStore.Images.Media.SIZE} > 0")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            selectionParts.add("${MediaStore.Images.Media.IS_PENDING} = 0")
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            selectionParts.add("${MediaStore.Images.Media.IS_TRASHED} = 0")
+        }
+
+        val selection = selectionParts.joinToString(" AND ")
+        val sortOrder = "${MediaStore.Images.Media.DATE_MODIFIED} DESC"
+
+        var cursor: Cursor? = null
+        try {
+            cursor = contentResolver.query(
+                uri,
+                projection.toTypedArray(),
+                selection,
+                null,
+                sortOrder,
+            )
+            if (cursor != null) {
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
+                val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
+                val modCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
+                val takenCol = cursor.getColumnIndex(MediaStore.Images.Media.DATE_TAKEN)
+                val dataCol = cursor.getColumnIndex(MediaStore.Images.Media.DATA)
+                val relCol = if (hasRelativePath) cursor.getColumnIndex(MediaStore.Images.Media.RELATIVE_PATH) else -1
+
+                while (cursor.moveToNext() && photos.size < 500) {
+                    val id = cursor.getLong(idCol)
+                    val name = cursor.getString(nameCol) ?: continue
+                    val size = cursor.getLong(sizeCol)
+                    val modSec = cursor.getLong(modCol)
+                    val takenMs = if (takenCol >= 0) cursor.getLong(takenCol) else 0L
+                    val timestampMs = maxOf(takenMs, modSec * 1000L)
+                    if (timestampMs < sinceMillis) {
+                        continue
+                    }
+
+                    val dataPath = if (dataCol >= 0) cursor.getString(dataCol) else null
+                    val relPath = if (relCol >= 0) cursor.getString(relCol) else null
+                    val pathCheck = (relPath ?: dataPath ?: "").lowercase(Locale.ROOT)
+                    // Focus on camera / DCIM photos rather than app cache thumbnails.
+                    if (!pathCheck.contains("dcim")) {
+                        continue
+                    }
+
+                    val contentUri = ContentUris.withAppendedId(uri, id).toString()
+                    photos.add(
+                        mapOf(
+                            "id" to id.toString(),
+                            "fileName" to name,
+                            "size" to size,
+                            "modifiedMillis" to timestampMs,
+                            "uri" to contentUri,
+                            "path" to dataPath,
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            cursor?.close()
+        }
+
+        // Return oldest-first so chronological order is preserved when syncing.
+        photos.reverse()
+        return photos
+    }
+
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQUEST_CODE_LOCAL_NETWORK) {
             pendingPermissionResult?.success(grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED)
             pendingPermissionResult = null
+        } else if (requestCode == REQUEST_CODE_PHOTO_PERMISSION) {
+            pendingPhotoPermissionResult?.success(grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED)
+            pendingPhotoPermissionResult = null
         }
     }
 

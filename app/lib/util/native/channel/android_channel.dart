@@ -88,6 +88,67 @@ Future<void> openGallery() async {
   await _methodChannel.invokeMethod('openGallery');
 }
 
+Future<bool> hasPhotoPermissionAndroid() async {
+  try {
+    return await _methodChannel.invokeMethod<bool>('hasPhotoPermission') ?? false;
+  } catch (e) {
+    _logger.warning('Could not check photo permission', e);
+    return false;
+  }
+}
+
+Future<bool> requestPhotoPermissionAndroid() async {
+  try {
+    return await _methodChannel.invokeMethod<bool>('requestPhotoPermission') ?? false;
+  } catch (e) {
+    _logger.warning('Could not request photo permission', e);
+    return false;
+  }
+}
+
+class AndroidCameraPhoto {
+  final String id;
+  final String fileName;
+  final int size;
+  final int modifiedMillis;
+  final String uri;
+  final String? path;
+
+  const AndroidCameraPhoto({
+    required this.id,
+    required this.fileName,
+    required this.size,
+    required this.modifiedMillis,
+    required this.uri,
+    required this.path,
+  });
+}
+
+Future<List<AndroidCameraPhoto>> listCameraPhotosAndroid({required int sinceMillis}) async {
+  try {
+    final result = await _methodChannel.invokeMethod<List>('listCameraPhotos', {
+      'sinceMillis': sinceMillis,
+    });
+    if (result == null) {
+      return const [];
+    }
+    return result.map((raw) {
+      final map = (raw as Map).cast<String, dynamic>();
+      return AndroidCameraPhoto(
+        id: map['id'] as String,
+        fileName: map['fileName'] as String,
+        size: (map['size'] as num).toInt(),
+        modifiedMillis: (map['modifiedMillis'] as num).toInt(),
+        uri: map['uri'] as String,
+        path: map['path'] as String?,
+      );
+    }).toList();
+  } catch (e) {
+    _logger.warning('Could not list camera photos', e);
+    return const [];
+  }
+}
+
 @MappableClass()
 class PickDirectoryResult with PickDirectoryResultMappable {
   final String directoryUri;

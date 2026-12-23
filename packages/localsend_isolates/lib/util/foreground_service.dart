@@ -23,6 +23,9 @@ class ForegroundService {
 
   static bool _initialized = false;
   static bool _running = false;
+  static bool _keepAlive = false;
+  static String? _keepAliveTitle;
+  static String? _keepAliveText;
   static DateTime? _lastUpdate;
   static String? _lastTitle;
   static String? _lastText;
@@ -121,7 +124,30 @@ class ForegroundService {
     });
   }
 
-  /// Stops the service and removes the notification. Does nothing if it is not running.
+  /// Starts the foreground service in persistent keep-alive mode (e.g. for
+  /// background auto photo sync on Android). Subsequent [stop] calls from
+  /// completed manual transfers will restore this idle notification instead of
+  /// terminating the service.
+  static void enableKeepAlive({
+    required String channelName,
+    required String title,
+    required String text,
+  }) {
+    if (!_isSupported) {
+      return;
+    }
+    _keepAlive = true;
+    _keepAliveTitle = title;
+    _keepAliveText = text;
+    if (_running) {
+      updateNotification(title: title, text: text);
+    } else {
+      start(channelName: channelName, title: title, text: text);
+    }
+  }
+
+  /// Stops the service and removes the notification, unless keep-alive mode is
+  /// active (in which case the notification reverts to the keep-alive status).
   static void stop() {
     if (!_isSupported) {
       return;
@@ -132,6 +158,14 @@ class ForegroundService {
     _lastText = null;
     _queue.add(() async {
       if (!_running) {
+        return;
+      }
+
+      if (_keepAlive && _keepAliveTitle != null && _keepAliveText != null) {
+        await FlutterForegroundTask.updateService(
+          notificationTitle: _keepAliveTitle!,
+          notificationText: _keepAliveText!,
+        );
         return;
       }
 
