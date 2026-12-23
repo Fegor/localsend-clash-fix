@@ -4,11 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/model/state/send/send_session_state.dart';
+import 'package:localsend_app/pages/pull_share_page.dart';
 import 'package:localsend_app/pages/verify_page.dart';
 import 'package:localsend_app/provider/device_info_provider.dart';
 import 'package:localsend_app/provider/favorites_provider.dart';
 import 'package:localsend_app/provider/file_transfer_provider.dart';
 import 'package:localsend_app/provider/network/send_provider.dart';
+import 'package:localsend_app/provider/selection/selected_sending_files_provider.dart';
 import 'package:localsend_app/util/favorites.dart';
 import 'package:localsend_app/util/native/taskbar_helper.dart';
 import 'package:localsend_app/widget/animations/initial_fade_transition.dart';
@@ -216,22 +218,57 @@ class _SendPageState extends State<SendPage> with Refena {
                               ),
                               SessionStatus.finishedWithErrors => Padding(
                                 padding: const EdgeInsets.only(bottom: 20),
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
+                                child: Column(
                                   children: [
-                                    Text(t.general.error, style: TextStyle(color: Theme.of(context).colorScheme.warning)),
-                                    if (sendState.errorMessage != null)
-                                      TextButton(
-                                        style: TextButton.styleFrom(
-                                          foregroundColor: Theme.of(context).colorScheme.warning,
-                                          iconSize: 24,
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: [
+                                        Text(t.general.error, style: TextStyle(color: Theme.of(context).colorScheme.warning)),
+                                        if (sendState.errorMessage != null)
+                                          TextButton(
+                                            style: TextButton.styleFrom(
+                                              foregroundColor: Theme.of(context).colorScheme.warning,
+                                              iconSize: 24,
+                                            ),
+                                            onPressed: () async => showDialog(
+                                              context: context,
+                                              builder: (_) => ErrorDialog(error: sendState.errorMessage!),
+                                            ),
+                                            child: const Icon(Icons.info),
+                                          ),
+                                      ],
+                                    ),
+                                    if (ref.read(selectedSendingFilesProvider).isNotEmpty) ...[
+                                      const SizedBox(height: 10),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                                        decoration: BoxDecoration(
+                                          color: Theme.of(context).colorScheme.surfaceContainerHigh,
+                                          borderRadius: BorderRadius.circular(16),
                                         ),
-                                        onPressed: () async => showDialog(
-                                          context: context,
-                                          builder: (_) => ErrorDialog(error: sendState.errorMessage!),
+                                        child: Column(
+                                          children: [
+                                            Text(
+                                              '对方防火墙可能拦截了直连，可改由对方主动拉取',
+                                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                              ),
+                                              textAlign: TextAlign.center,
+                                            ),
+                                            const SizedBox(height: 10),
+                                            FilledButton.tonalIcon(
+                                              onPressed: () async {
+                                                final files = ref.read(selectedSendingFilesProvider);
+                                                _cancel();
+                                                await context.pushReplacement(() => PullSharePage(files: files));
+                                              },
+                                              icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                                              label: const Text('改由对方拉取'),
+                                            ),
+                                          ],
                                         ),
-                                        child: const Icon(Icons.info),
                                       ),
+                                    ],
                                   ],
                                 ),
                               ),

@@ -4,6 +4,7 @@ import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/model/send_mode.dart';
 import 'package:localsend_app/pages/device_details_page.dart';
+import 'package:localsend_app/pages/pull_share_page.dart';
 import 'package:localsend_app/pages/selected_files_page.dart';
 import 'package:localsend_app/pages/tabs/send_tab_vm.dart';
 import 'package:localsend_app/pages/troubleshoot_page.dart';
@@ -124,45 +125,56 @@ class SendTab extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 10),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        children: [
-                          TextButton(
-                            style: TextButton.styleFrom(
-                              foregroundColor: Theme.of(context).colorScheme.onSurface,
+                      Padding(
+                        padding: const EdgeInsets.only(right: 15),
+                        child: Wrap(
+                          alignment: WrapAlignment.end,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 10,
+                          runSpacing: 8,
+                          children: [
+                            TextButton(
+                              style: TextButton.styleFrom(
+                                foregroundColor: Theme.of(context).colorScheme.onSurface,
+                              ),
+                              onPressed: () async {
+                                await context.push(() => const SelectedFilesPage());
+                              },
+                              child: Text(t.general.edit),
                             ),
-                            onPressed: () async {
-                              await context.push(() => const SelectedFilesPage());
-                            },
-                            child: Text(t.general.edit),
-                          ),
-                          const SizedBox(width: 15),
-                          ElevatedButton.icon(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: Theme.of(context).colorScheme.primary,
-                              foregroundColor: Theme.of(context).colorScheme.onPrimary,
+                            FilledButton.tonalIcon(
+                              onPressed: () async {
+                                await context.push(() => PullSharePage(files: vm.selectedFiles));
+                              },
+                              icon: const Icon(Icons.phonelink_rounded, size: 18),
+                              label: const Text('供对方拉取'),
                             ),
-                            onPressed: () async {
-                              if (pickerOptions.length == 1) {
-                                // open directly
-                                await ref.global.dispatchAsync(
-                                  PickFileAction(
-                                    option: pickerOptions.first,
-                                    context: context,
-                                  ),
+                            ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: Theme.of(context).colorScheme.primary,
+                                foregroundColor: Theme.of(context).colorScheme.onPrimary,
+                              ),
+                              onPressed: () async {
+                                if (pickerOptions.length == 1) {
+                                  // open directly
+                                  await ref.global.dispatchAsync(
+                                    PickFileAction(
+                                      option: pickerOptions.first,
+                                      context: context,
+                                    ),
+                                  );
+                                  return;
+                                }
+                                await AddFileDialog.open(
+                                  context: context,
+                                  options: pickerOptions,
                                 );
-                                return;
-                              }
-                              await AddFileDialog.open(
-                                context: context,
-                                options: pickerOptions,
-                              );
-                            },
-                            icon: const Icon(Icons.add),
-                            label: Text(t.general.add),
-                          ),
-                          const SizedBox(width: 15),
-                        ],
+                              },
+                              icon: const Icon(Icons.add),
+                              label: Text(t.general.add),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
@@ -227,7 +239,13 @@ class SendTab extends StatelessWidget {
                           isFavorite: favoriteEntry != null,
                           nameOverride: favoriteEntry?.alias,
                           onDetailsTap: () async => await context.push(() => DeviceDetailsPage(device: device)),
-                          onPullTap: device.ip != null ? () async => await PullFromPeerDialog.open(context: context, device: device) : null,
+                          onPullTap: device.ip != null && device.download
+                              ? () async => await PullFromPeerDialog.open(
+                                  context: context,
+                                  device: device,
+                                  nameOverride: favoriteEntry?.alias,
+                                )
+                              : null,
                           onTap: () async => await vm.onTapDevice(context, device),
                         ),
                 ),

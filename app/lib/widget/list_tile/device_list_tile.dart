@@ -50,13 +50,18 @@ class DeviceListTile extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (onPullTap != null)
-                  IconButton(
-                    tooltip: '从该设备拉取文件 (Pull)',
-                    icon: Icon(
-                      Icons.download_rounded,
-                      color: device.download ? Theme.of(context).colorScheme.primary : null,
+                  Padding(
+                    padding: const EdgeInsets.only(right: 4),
+                    child: FilledButton.tonalIcon(
+                      onPressed: onPullTap,
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: const Icon(Icons.download_rounded, size: 16),
+                      label: const Text('接收'),
                     ),
-                    onPressed: onPullTap,
                   ),
                 if (onDetailsTap != null)
                   IconButton(

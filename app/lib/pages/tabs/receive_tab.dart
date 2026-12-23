@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/gen/strings.g.dart';
@@ -8,18 +10,25 @@ import 'package:localsend_app/pages/home_page_controller.dart';
 import 'package:localsend_app/pages/receive_history_page.dart';
 import 'package:localsend_app/pages/web_share_page.dart';
 import 'package:localsend_app/provider/animation_provider.dart';
+import 'package:localsend_app/provider/favorites_provider.dart';
 import 'package:localsend_app/provider/local_ip_provider.dart';
+import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
+import 'package:localsend_app/provider/network/scan_facade.dart';
 import 'package:localsend_app/provider/network/server/server_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/provider/whats_new_provider.dart';
+import 'package:localsend_app/util/device_type_ext.dart';
+import 'package:localsend_app/util/favorites.dart';
 import 'package:localsend_app/util/ip_helper.dart';
 import 'package:localsend_app/widget/animations/initial_fade_transition.dart';
 import 'package:localsend_app/widget/column_list_view.dart';
 import 'package:localsend_app/widget/custom_icon_button.dart';
+import 'package:localsend_app/widget/dialogs/pull_from_peer_dialog.dart';
 import 'package:localsend_app/widget/dialogs/whats_new_dialog.dart';
 import 'package:localsend_app/widget/local_send_logo.dart';
 import 'package:localsend_app/widget/responsive_list_view.dart';
 import 'package:localsend_app/widget/rotating_widget.dart';
+import 'package:localsend_isolates/model/device.dart';
 import 'package:localsend_isolates/util/sleep.dart';
 import 'package:refena_flutter/addons.dart';
 import 'package:refena_flutter/refena_flutter.dart';
@@ -32,13 +41,84 @@ class ReceiveTab extends StatefulWidget {
   State<ReceiveTab> createState() => _ReceiveTabState();
 }
 
-class _ReceiveTabState extends State<ReceiveTab> {
+class _ReceiveTabState extends State<ReceiveTab> with Refena {
   /// Whether the advanced network info is shown
   bool _showAdvanced = false;
 
   /// Whether the history button is shown
   /// This extra boolean is needed to delay the animation
   bool _showHistoryButton = true;
+
+  /// Fingerprints of nearby devices confirmed via lightweight probe to have
+  /// files ready for pull (`download: true`).
+  Set<String> _probedReadyFingerprints = const {};
+  Timer? _probeTimer;
+  bool _probing = false;
+  bool _pullDialogOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _probeTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+      unawaited(_probeNearbyDevices());
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_probeNearbyDevices());
+    });
+  }
+
+  @override
+  void dispose() {
+    _probeTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _probeNearbyDevices() async {
+    if (!mounted || _probing || _pullDialogOpen) {
+      return;
+    }
+    final activeTab = ref.read(homePageControllerProvider).currentTab;
+    if (activeTab != HomeTab.receive) {
+      return;
+    }
+
+    final devices = ref.read(nearbyDevicesProvider).devices.values.where((d) => d.ip != null).toList();
+    if (devices.isEmpty) {
+      if (_probedReadyFingerprints.isNotEmpty && mounted) {
+        setState(() => _probedReadyFingerprints = const {});
+      }
+      return;
+    }
+
+    _probing = true;
+    try {
+      final results = await Future.wait(
+        devices.map((device) async {
+          if (device.download) {
+            return (device.fingerprint, true);
+          }
+          final ready = await probePeerDownloadReady(
+            host: device.ip!,
+            port: device.port,
+            preferHttps: device.https,
+          );
+          return (device.fingerprint, ready);
+        }),
+      );
+      if (!mounted) {
+        return;
+      }
+      final readySet = {
+        for (final (fp, ready) in results)
+          if (ready) fp,
+      };
+      if (readySet.length != _probedReadyFingerprints.length || !readySet.containsAll(_probedReadyFingerprints)) {
+        setState(() => _probedReadyFingerprints = readySet);
+      }
+    } finally {
+      _probing = false;
+    }
+  }
 
   Future<void> _toggleAdvanced() async {
     if (_showAdvanced) {
@@ -55,11 +135,165 @@ class _ReceiveTabState extends State<ReceiveTab> {
     }
   }
 
+  Future<void> _openPullDialog(Device device, String? nameOverride) async {
+    _pullDialogOpen = true;
+    try {
+      await PullFromPeerDialog.open(
+        context: context,
+        device: device,
+        nameOverride: nameOverride,
+      );
+    } finally {
+      _pullDialogOpen = false;
+      if (mounted) {
+        unawaited(_probeNearbyDevices());
+      }
+    }
+  }
+
+  Future<void> _onTapManualPull(List<Device> devices, List<Device> readyDevices) async {
+    final favorites = ref.read(favoritesProvider);
+
+    if (readyDevices.length == 1) {
+      final target = readyDevices.first;
+      await _openPullDialog(target, favorites.findDevice(target)?.alias);
+      return;
+    }
+
+    if (devices.length == 1) {
+      final target = devices.first;
+      await _openPullDialog(target, favorites.findDevice(target)?.alias);
+      return;
+    }
+
+    if (devices.isEmpty) {
+      await ref.global.dispatchAsync(StartSmartScan());
+      if (!mounted) {
+        return;
+      }
+      final rescanned = ref.read(nearbyDevicesProvider).devices.values.where((d) => d.ip != null).toList();
+      if (rescanned.length == 1) {
+        final target = rescanned.first;
+        await _openPullDialog(target, favorites.findDevice(target)?.alias);
+        return;
+      }
+      if (rescanned.isEmpty) {
+        await showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('暂未发现附近设备'),
+            content: const Text('请确保手机与电脑连接在同一 Wi-Fi，并已打开手机端 LocalSend，然后重试。'),
+            actions: [
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('知道了'),
+              ),
+            ],
+          ),
+        );
+        return;
+      }
+      await _showDevicePicker(rescanned);
+      return;
+    }
+
+    await _showDevicePicker(devices);
+  }
+
+  Future<void> _showDevicePicker(List<Device> devices) async {
+    final favorites = ref.read(favoritesProvider);
+    final selected = await showDialog<Device>(
+      context: context,
+      builder: (context) {
+        final colors = Theme.of(context).colorScheme;
+        return Dialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 400),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 22, 20, 14),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    '选择要拉取的设备',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 12),
+                  for (final device in devices)
+                    Builder(
+                      builder: (context) {
+                        final isReady = device.download || _probedReadyFingerprints.contains(device.fingerprint);
+                        final alias = favorites.findDevice(device)?.alias ?? device.alias;
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Material(
+                            color: isReady ? colors.primaryContainer.withValues(alpha: 0.6) : colors.surfaceContainerHigh,
+                            borderRadius: BorderRadius.circular(14),
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              onTap: () => Navigator.of(context).pop(device),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                                child: Row(
+                                  children: [
+                                    Icon(device.deviceType.icon, size: 26),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            alias,
+                                            style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                                          ),
+                                          Text(
+                                            isReady ? '已准备好文件 · ${device.ip}' : '${device.ip}',
+                                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                              color: isReady ? colors.primary : colors.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    Icon(Icons.download_rounded, size: 20, color: colors.primary),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: const Text('取消'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+
+    if (selected != null && mounted) {
+      await _openPullDialog(selected, favorites.findDevice(selected)?.alias);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final alias = context.watch(settingsProvider.select((s) => s.alias));
     final serverState = context.watch(serverProvider);
     final localIps = context.watch(localIpProvider.select((s) => s.localIps));
+    final nearbyDevices = context.watch(nearbyDevicesProvider.select((s) => s.devices)).values.where((d) => d.ip != null).toList();
+    final favorites = context.watch(favoritesProvider);
+    final readyDevices = nearbyDevices.where((d) => d.download || _probedReadyFingerprints.contains(d.fingerprint)).toList();
 
     return Stack(
       children: [
@@ -103,18 +337,54 @@ class _ReceiveTabState extends State<ReceiveTab> {
                             textAlign: TextAlign.center,
                           ),
                         ),
+                        AnimatedSize(
+                          duration: const Duration(milliseconds: 260),
+                          curve: Curves.easeOutCubic,
+                          child: readyDevices.isEmpty
+                              ? const SizedBox.shrink()
+                              : Padding(
+                                  padding: const EdgeInsets.only(top: 24),
+                                  child: Column(
+                                    children: [
+                                      for (final device in readyDevices)
+                                        Padding(
+                                          padding: const EdgeInsets.only(bottom: 10),
+                                          child: _IncomingReadyCard(
+                                            device: device,
+                                            nameOverride: favorites.findDevice(device)?.alias,
+                                            onReceive: () => unawaited(
+                                              _openPullDialog(device, favorites.findDevice(device)?.alias),
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                        ),
                       ],
                     ),
                   ),
                   Padding(
                     padding: const EdgeInsets.only(top: 10),
                     child: Center(
-                      child: OutlinedButton.icon(
-                        onPressed: () async {
-                          await context.global.dispatchAsync(NavigateAction.push(const WebSharePage()));
-                        },
-                        icon: Icon(Icons.language),
-                        label: Text(t.receiveTab.link),
+                      child: Wrap(
+                        alignment: WrapAlignment.center,
+                        spacing: 12,
+                        runSpacing: 10,
+                        children: [
+                          FilledButton.tonalIcon(
+                            onPressed: () => unawaited(_onTapManualPull(nearbyDevices, readyDevices)),
+                            icon: const Icon(Icons.download_rounded, size: 18),
+                            label: const Text('从附近设备拉取'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: () async {
+                              await context.global.dispatchAsync(NavigateAction.push(const WebSharePage()));
+                            },
+                            icon: const Icon(Icons.language),
+                            label: Text(t.receiveTab.link),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -135,6 +405,95 @@ class _ReceiveTabState extends State<ReceiveTab> {
           toggleAdvanced: _toggleAdvanced,
         ),
       ],
+    );
+  }
+}
+
+class _IncomingReadyCard extends StatelessWidget {
+  final Device device;
+  final String? nameOverride;
+  final VoidCallback onReceive;
+
+  const _IncomingReadyCard({
+    required this.device,
+    required this.nameOverride,
+    required this.onReceive,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final displayName = nameOverride ?? device.alias;
+
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 440),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        decoration: BoxDecoration(
+          color: colors.primaryContainer.withValues(alpha: 0.7),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: colors.primary.withValues(alpha: 0.28),
+          ),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: colors.primary.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Icon(device.deviceType.icon, color: colors.primary, size: 24),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: const BoxDecoration(
+                          color: Colors.green,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          displayName,
+                          style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '已准备好文件，点击即可接收',
+                    style: textTheme.bodySmall?.copyWith(color: colors.onPrimaryContainer.withValues(alpha: 0.8)),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            FilledButton(
+              onPressed: onReceive,
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              child: const Text('立即接收'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -279,15 +279,20 @@ class ServerService extends Notifier<ServerState?> {
   }
 
   /// Restarts the server with web download (the download API) enabled for [files].
-  /// The auto accept setting of a previous web download state is kept.
+  /// The auto accept setting of a previous web download state is kept unless
+  /// [autoAcceptOverride] is explicitly provided.
   Future<void> restartServerWithWebDownload({
     required String alias,
     required int port,
     required bool https,
     required List<CrossFile> files,
     String? pin,
+    bool? autoAcceptOverride,
   }) async {
-    final webDownloadState = await _sendController.buildWebDownloadState(files: files);
+    final webDownloadState = await _sendController.buildWebDownloadState(
+      files: files,
+      autoAcceptOverride: autoAcceptOverride,
+    );
     await restartServer(
       alias: alias,
       port: port,

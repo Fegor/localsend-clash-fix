@@ -32,7 +32,10 @@ class SendController {
   /// Builds the [WebDownloadState] for the given [files].
   /// Files that only exist in memory (e.g. text messages) are materialized
   /// to the cache directory so the Rust server can stream them.
-  Future<WebDownloadState> buildWebDownloadState({required List<CrossFile> files}) async {
+  Future<WebDownloadState> buildWebDownloadState({
+    required List<CrossFile> files,
+    bool? autoAcceptOverride,
+  }) async {
     final currentWebDownloadState = server.getStateOrNull()?.webDownloadState;
 
     return WebDownloadState(
@@ -76,7 +79,7 @@ class SendController {
           }),
         ),
       ),
-      autoAccept: currentWebDownloadState?.autoAccept ?? server.ref.read(settingsProvider).shareViaLinkAutoAccept,
+      autoAccept: autoAcceptOverride ?? currentWebDownloadState?.autoAccept ?? server.ref.read(settingsProvider).shareViaLinkAutoAccept,
     );
   }
 
