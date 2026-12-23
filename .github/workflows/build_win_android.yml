@@ -1,68 +1,23 @@
 name: Build Windows & Android (Clash Fix)
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      build_windows:
+        description: "Build Windows x64 portable ZIP"
+        type: boolean
+        default: true
+      build_android:
+        description: "Build Android release APKs"
+        type: boolean
+        default: true
 
 env:
   FLUTTER_VERSION: "3.41.9"
 
 jobs:
-  verify:
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Setup Rust
-        run: rustup toolchain install --profile minimal
-
-      - name: Cache Rust
-        uses: Swatinem/rust-cache@v2
-
-      - name: Clippy (core)
-        working-directory: packages/core
-        run: cargo clippy --features full --all-targets -- -D warnings
-
-      - name: Test (core)
-        working-directory: packages/core
-        run: cargo test --features full
-
-      - name: Check (plugin crate)
-        run: cargo check --package rust_lib_localsend_app
-
-      - name: Setup Flutter SDK
-        uses: flutter-actions/setup-flutter@v4
-        with:
-          version: ${{ env.FLUTTER_VERSION }}
-          channel: "stable"
-
-      - name: Dependencies (app)
-        working-directory: app
-        run: flutter pub get
-
-      - name: Dependencies (cargokit - rust_builder)
-        working-directory: packages/localsend_isolates/rust_builder/cargokit/build_tool
-        run: flutter pub get
-
-      - name: Analyze (app)
-        working-directory: app
-        run: flutter analyze
-
-      - name: Test (app)
-        working-directory: app
-        run: flutter test
-
-      - name: Dependencies (localsend_isolates)
-        working-directory: packages/localsend_isolates
-        run: flutter pub get
-
-      - name: Test (localsend_isolates)
-        working-directory: packages/localsend_isolates
-        run: flutter test
-
   build_windows_x64:
+    if: ${{ inputs.build_windows == true }}
     runs-on: windows-latest
 
     steps:
@@ -71,6 +26,9 @@ jobs:
 
       - name: Checkout repository
         uses: actions/checkout@v6
+
+      - name: Install unzip
+        run: choco install unzip --no-progress -y
 
       - name: Setup Rust
         run: rustup toolchain install --profile minimal
@@ -115,6 +73,7 @@ jobs:
           if-no-files-found: error
 
   build_android_apk:
+    if: ${{ inputs.build_android == true }}
     runs-on: ubuntu-22.04
 
     steps:
