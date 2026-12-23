@@ -17,6 +17,7 @@ class DeviceListTile extends StatelessWidget {
   final double? progress;
   final VoidCallback? onTap;
   final VoidCallback? onDetailsTap;
+  final VoidCallback? onPullTap;
 
   const DeviceListTile({
     required this.device,
@@ -26,6 +27,7 @@ class DeviceListTile extends StatelessWidget {
     this.progress,
     this.onTap,
     this.onDetailsTap,
+    this.onPullTap,
   });
 
   @override
@@ -43,10 +45,25 @@ class DeviceListTile extends StatelessWidget {
           ],
         ],
       ),
-      trailing: onDetailsTap != null
-          ? IconButton(
-              icon: const Icon(Icons.info_outline),
-              onPressed: onDetailsTap,
+      trailing: onPullTap != null || onDetailsTap != null
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (onPullTap != null)
+                  IconButton(
+                    tooltip: '从该设备拉取文件 (Pull)',
+                    icon: Icon(
+                      Icons.download_rounded,
+                      color: device.download ? Theme.of(context).colorScheme.primary : null,
+                    ),
+                    onPressed: onPullTap,
+                  ),
+                if (onDetailsTap != null)
+                  IconButton(
+                    icon: const Icon(Icons.info_outline),
+                    onPressed: onDetailsTap,
+                  ),
+              ],
             )
           : null,
       subTitle: Wrap(
