@@ -51,7 +51,8 @@ class _PullSharePageState extends State<PullSharePage> with SingleTickerProvider
     _pulseController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2200),
-    )..repeat();
+    );
+    unawaited(_pulseController.repeat());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_startHosting());
     });
