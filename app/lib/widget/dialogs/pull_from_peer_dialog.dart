@@ -144,11 +144,11 @@ class _PullFromPeerDialogState extends State<PullFromPeerDialog> with Refena {
   }
 
   Future<HttpClient> _createClient({required bool https, required String host}) async {
-    final client = HttpClient()
-      ..findProxy = (_) => 'DIRECT'
-      ..badCertificateCallback = (_, _, _) => true
-      ..connectionTimeout = const Duration(seconds: 6)
-      ..userAgent = 'LocalSend (Desktop Pull)';
+    final client = HttpClient();
+    client.findProxy = (_) => 'DIRECT';
+    client.badCertificateCallback = (_, _, _) => true;
+    client.connectionTimeout = const Duration(seconds: 6);
+    client.userAgent = 'LocalSend (Desktop Pull)';
 
     if (!https) {
       final localIpv4 = await _findMatchingLocalIpv4(host);
