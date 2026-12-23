@@ -11,7 +11,6 @@ import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/util/native/channel/android_channel.dart';
 import 'package:localsend_app/util/native/directories.dart';
 import 'package:localsend_isolates/model/device.dart';
-import 'package:localsend_isolates/model/device_type.dart';
 import 'package:localsend_isolates/util/foreground_service.dart';
 import 'package:localsend_isolates/util/network_interfaces.dart';
 import 'package:logging/logging.dart';
