@@ -1,0 +1,63 @@
+name: Publish Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      windows_run_id:
+        description: "Run ID containing localsend-windows-x64 artifact"
+        required: true
+        type: string
+      android_run_id:
+        description: "Run ID containing localsend-android-apk artifact"
+        required: true
+        type: string
+      tag:
+        description: "Release tag"
+        default: "v1.19.2-clash-fix"
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download Windows artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: localsend-windows-x64
+          run-id: ${{ inputs.windows_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: release-assets
+
+      - name: Download Android artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: localsend-android-apk
+          run-id: ${{ inputs.android_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: release-assets
+
+      - name: Rename Android APKs
+        run: |
+          cd release-assets
+          mv app-arm64-v8a-release.apk LocalSend-1.19.2-clash-fix-android-arm64-v8a.apk
+          mv app-armeabi-v7a-release.apk LocalSend-1.19.2-clash-fix-android-armeabi-v7a.apk
+          mv app-x86_64-release.apk LocalSend-1.19.2-clash-fix-android-x86_64.apk
+          ls -lh
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete "${{ inputs.tag }}" --yes || true
+          gh release create "${{ inputs.tag }}" release-assets/* \
+            --title "LocalSend 1.19.2 (Clash Verge / TUN / VPN Fix)" \
+            --notes "Custom build based on LocalSend v1.19.2 with fixes for Clash Verge TUN/System Proxy and Android VPN:
+          - Auto-skip proxy TUN (Meta/Clash/Mihomo/Wintun/tun0/utun, 198.18.0.0/15) and APIPA (169.254.0.0/16) interfaces
+          - Prioritize RFC 1918 private LAN IPv4 over global IPv6 and virtual adapters
+          - Bind outbound LAN HTTP/HTTPS connections to the matching physical NIC IPv4 subnet
+          - Android: acquire WifiManager.MulticastLock and bind process to physical Wi-Fi/Ethernet network when VPN allows bypass"
