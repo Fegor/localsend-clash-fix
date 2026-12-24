@@ -10,6 +10,8 @@ import 'package:localsend_app/provider/security_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/util/native/channel/android_channel.dart';
 import 'package:localsend_app/util/native/directories.dart';
+import 'package:localsend_app/util/native/tray_helper.dart';
+import 'package:localsend_app/util/native/windows_notify_helper.dart';
 import 'package:localsend_isolates/model/device.dart';
 import 'package:localsend_isolates/util/foreground_service.dart';
 import 'package:localsend_isolates/util/network_interfaces.dart';
@@ -24,6 +26,8 @@ final _logger = Logger('AutoPhotoSync');
 const _prefTrustedClientsKey = 'ls_auto_sync_trusted_clients_v1';
 const _prefClientTokenKey = 'ls_auto_sync_client_token_v1';
 const _prefDesktopLedgerKey = 'ls_auto_sync_desktop_ledger_v1';
+const _prefOrganizeByDateKey = 'ls_auto_sync_organize_by_date_v1';
+const _prefSyncVideosKey = 'ls_auto_sync_include_videos_v1';
 
 const _headerClientId = 'x-localsend-client-id';
 const _headerClientAlias = 'x-localsend-client-alias';
@@ -47,12 +51,17 @@ class AutoPhotoSyncState {
   final bool running;
   final bool isAndroidServer;
   final bool hasPhotoPermission;
+  final bool batteryOptimizationIgnored;
+  final bool organizeByDate;
+  final bool syncVideos;
   final bool isSyncing;
   final int currentBatchIndex;
   final int currentBatchTotal;
   final String currentFileName;
   final int totalSyncedCount;
+  final int lastBatchCount;
   final int trustedClientCount;
+  final List<String> onlinePhoneAliases;
   final String? lastPeerAlias;
   final DateTime? lastSyncedAt;
   final String? waitingApprovalPhoneAlias;
@@ -63,12 +72,17 @@ class AutoPhotoSyncState {
     this.running = false,
     this.isAndroidServer = false,
     this.hasPhotoPermission = true,
+    this.batteryOptimizationIgnored = true,
+    this.organizeByDate = true,
+    this.syncVideos = true,
     this.isSyncing = false,
     this.currentBatchIndex = 0,
     this.currentBatchTotal = 0,
     this.currentFileName = '',
     this.totalSyncedCount = 0,
+    this.lastBatchCount = 0,
     this.trustedClientCount = 0,
+    this.onlinePhoneAliases = const [],
     this.lastPeerAlias,
     this.lastSyncedAt,
     this.waitingApprovalPhoneAlias,
@@ -80,12 +94,17 @@ class AutoPhotoSyncState {
     bool? running,
     bool? isAndroidServer,
     bool? hasPhotoPermission,
+    bool? batteryOptimizationIgnored,
+    bool? organizeByDate,
+    bool? syncVideos,
     bool? isSyncing,
     int? currentBatchIndex,
     int? currentBatchTotal,
     String? currentFileName,
     int? totalSyncedCount,
+    int? lastBatchCount,
     int? trustedClientCount,
+    List<String>? onlinePhoneAliases,
     String? lastPeerAlias,
     DateTime? lastSyncedAt,
     String? waitingApprovalPhoneAlias,
@@ -99,12 +118,17 @@ class AutoPhotoSyncState {
       running: running ?? this.running,
       isAndroidServer: isAndroidServer ?? this.isAndroidServer,
       hasPhotoPermission: hasPhotoPermission ?? this.hasPhotoPermission,
+      batteryOptimizationIgnored: batteryOptimizationIgnored ?? this.batteryOptimizationIgnored,
+      organizeByDate: organizeByDate ?? this.organizeByDate,
+      syncVideos: syncVideos ?? this.syncVideos,
       isSyncing: isSyncing ?? this.isSyncing,
       currentBatchIndex: currentBatchIndex ?? this.currentBatchIndex,
       currentBatchTotal: currentBatchTotal ?? this.currentBatchTotal,
       currentFileName: currentFileName ?? this.currentFileName,
       totalSyncedCount: totalSyncedCount ?? this.totalSyncedCount,
+      lastBatchCount: lastBatchCount ?? this.lastBatchCount,
       trustedClientCount: trustedClientCount ?? this.trustedClientCount,
+      onlinePhoneAliases: onlinePhoneAliases ?? this.onlinePhoneAliases,
       lastPeerAlias: lastPeerAlias ?? this.lastPeerAlias,
       lastSyncedAt: lastSyncedAt ?? this.lastSyncedAt,
       waitingApprovalPhoneAlias: clearWaitingApproval ? null : (waitingApprovalPhoneAlias ?? this.waitingApprovalPhoneAlias),
@@ -270,18 +294,50 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
     unawaited(_serveAndroidRequests(server));
 
     ForegroundService.enableKeepAlive(
-      channelName: '自动照片同步',
-      title: 'LocalSend 自动照片同步',
-      text: '回到办公室 Wi-Fi 后将自动同步新照片到电脑',
+      channelName: '自动照片与视频同步',
+      title: 'LocalSend · Jeff Modified',
+      text: '自动同步待命中：回到同一 Wi-Fi 将自动同步新照片与视频',
     );
+
+    final batteryIgnored = await isBatteryOptimizationIgnoredAndroid();
 
     state = state.copyWith(
       running: true,
       isAndroidServer: true,
       hasPhotoPermission: hasPerm,
+      batteryOptimizationIgnored: batteryIgnored,
       trustedClientCount: _trustedClients.length,
       lastPeerAlias: _trustedClients.values.isNotEmpty ? _trustedClients.values.first.alias : null,
     );
+  }
+
+  Future<void> refreshAndroidBatteryStatus() async {
+    if (kIsWeb || !Platform.isAndroid) {
+      return;
+    }
+    final ignored = await isBatteryOptimizationIgnoredAndroid();
+    state = state.copyWith(batteryOptimizationIgnored: ignored);
+  }
+
+  Future<void> requestAndroidBatteryExemption() async {
+    if (kIsWeb || !Platform.isAndroid) {
+      return;
+    }
+    await requestIgnoreBatteryOptimizationAndroid();
+    await Future<void>.delayed(const Duration(milliseconds: 800));
+    await refreshAndroidBatteryStatus();
+  }
+
+  Future<void> setOrganizeByDate(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_prefOrganizeByDateKey, enabled);
+    state = state.copyWith(organizeByDate: enabled);
+  }
+
+  Future<void> setSyncVideos(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_prefSyncVideosKey, enabled);
+    state = state.copyWith(syncVideos: enabled);
   }
 
   Future<void> requestAndroidPhotoPermission() async {
@@ -446,7 +502,11 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
 
       if (path == '/api/auto-sync/photos') {
         final sinceMillis = int.tryParse(request.uri.queryParameters['since'] ?? '') ?? 0;
-        final photos = await listCameraPhotosAndroid(sinceMillis: sinceMillis);
+        final includeVideos = request.uri.queryParameters['videos'] != '0';
+        final photos = await listCameraPhotosAndroid(
+          sinceMillis: sinceMillis,
+          includeVideos: includeVideos,
+        );
         for (final photo in photos) {
           _photoIndex[photo.id] = photo;
         }
@@ -468,6 +528,7 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
                   'fileName': photo.fileName,
                   'size': photo.size,
                   'modifiedMillis': photo.modifiedMillis,
+                  'isVideo': photo.isVideo,
                 },
             ],
           }),
@@ -597,6 +658,9 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
       }
       _clientToken = token;
 
+      final organizeByDate = prefs.getBool(_prefOrganizeByDateKey) ?? true;
+      final syncVideos = prefs.getBool(_prefSyncVideosKey) ?? true;
+
       final rawLedger = prefs.getString(_prefDesktopLedgerKey);
       if (rawLedger != null && rawLedger.isNotEmpty) {
         final decoded = jsonDecode(rawLedger) as Map<String, dynamic>;
@@ -609,9 +673,19 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
         final lastAt = (decoded['lastSyncedAtMillis'] as num?)?.toInt();
         final lastAlias = decoded['lastSyncedPhoneAlias'] as String?;
         state = state.copyWith(
+          organizeByDate: organizeByDate,
+          syncVideos: syncVideos,
           totalSyncedCount: totalCount,
           lastPeerAlias: lastAlias,
           lastSyncedAt: lastAt != null ? DateTime.fromMillisecondsSinceEpoch(lastAt) : null,
+        );
+        if (totalCount > 0) {
+          unawaited(updateTrayTooltip('LocalSend · Jeff Modified · 已自动同步 $totalCount 个文件'));
+        }
+      } else {
+        state = state.copyWith(
+          organizeByDate: organizeByDate,
+          syncVideos: syncVideos,
         );
       }
     } catch (e) {
@@ -766,12 +840,16 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
       }
 
       var anyReached = false;
+      final onlineAliases = <String>[];
       String? pendingApprovalAlias;
 
       for (final candidate in candidates) {
         final outcome = await _syncSinglePhone(candidate);
         if (outcome.reached) {
           anyReached = true;
+          if (outcome.onlineAlias != null) {
+            onlineAliases.add(outcome.onlineAlias!);
+          }
         }
         if (outcome.pendingApprovalAlias != null) {
           pendingApprovalAlias = outcome.pendingApprovalAlias;
@@ -789,17 +867,17 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
         _idleTicksWithoutReachablePhone = 0;
       }
 
-      if (pendingApprovalAlias != null) {
-        state = state.copyWith(waitingApprovalPhoneAlias: pendingApprovalAlias);
-      } else if (state.waitingApprovalPhoneAlias != null && anyReached) {
-        state = state.copyWith(clearWaitingApproval: true);
-      }
+      state = state.copyWith(
+        onlinePhoneAliases: onlineAliases,
+        waitingApprovalPhoneAlias: pendingApprovalAlias,
+        clearWaitingApproval: pendingApprovalAlias == null && anyReached,
+      );
     } finally {
       _syncInFlight = false;
     }
   }
 
-  Future<({bool reached, String? pendingApprovalAlias})> _syncSinglePhone(_SyncCandidate candidate) async {
+  Future<({bool reached, String? onlineAlias, String? pendingApprovalAlias})> _syncSinglePhone(_SyncCandidate candidate) async {
     final headers = _authHeaders();
     bool? workingHttps;
     Map<String, dynamic>? statusJson;
@@ -832,16 +910,16 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
     }
 
     if (workingHttps == null || statusCode == null) {
-      return (reached: false, pendingApprovalAlias: null);
+      return (reached: false, onlineAlias: null, pendingApprovalAlias: null);
     }
 
     if (statusCode == HttpStatus.accepted) {
       final phoneAlias = (statusJson?['alias'] as String?) ?? candidate.alias;
-      return (reached: true, pendingApprovalAlias: phoneAlias);
+      return (reached: true, onlineAlias: phoneAlias, pendingApprovalAlias: phoneAlias);
     }
 
     if (statusCode != HttpStatus.ok) {
-      return (reached: true, pendingApprovalAlias: null);
+      return (reached: true, onlineAlias: null, pendingApprovalAlias: null);
     }
 
     final phoneAlias = (statusJson?['alias'] as String?) ?? candidate.alias;
@@ -851,7 +929,7 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
         notice: '请在手机「$phoneAlias」上授予相册读取权限',
         clearWaitingApproval: true,
       );
-      return (reached: true, pendingApprovalAlias: null);
+      return (reached: true, onlineAlias: phoneAlias, pendingApprovalAlias: null);
     }
 
     // Track phone persistently; first-time baseline covers the last 24 hours so
@@ -883,13 +961,16 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
         host: candidate.ip,
         port: candidate.syncPort,
         path: '/api/auto-sync/photos',
-        query: {'since': tracked.baselineMillis.toString()},
+        query: {
+          'since': tracked.baselineMillis.toString(),
+          'videos': state.syncVideos ? '1' : '0',
+        },
       );
       final listReq = await client.getUrl(listUri).timeout(const Duration(seconds: 8));
       headers.forEach(listReq.headers.set);
       final listRes = await listReq.close().timeout(const Duration(seconds: 8));
       if (listRes.statusCode != HttpStatus.ok) {
-        return (reached: true, pendingApprovalAlias: null);
+        return (reached: true, onlineAlias: phoneAlias, pendingApprovalAlias: null);
       }
       final listBody = await listRes.transform(utf8.decoder).join();
       final decoded = jsonDecode(listBody) as Map<String, dynamic>;
@@ -910,10 +991,11 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
           state = state.copyWith(clearNotice: true);
         }
         await _saveDesktopLedger();
-        return (reached: true, pendingApprovalAlias: null);
+        return (reached: true, onlineAlias: phoneAlias, pendingApprovalAlias: null);
       }
 
-      final destDir = await getDestinationDir();
+      final baseDestDir = await getDestinationDir();
+      final organizeByDate = state.organizeByDate;
       state = state.copyWith(
         isSyncing: true,
         currentBatchIndex: 0,
@@ -922,11 +1004,15 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
         clearNotice: true,
       );
 
+      var downloadedPhotos = 0;
+      var downloadedVideos = 0;
+
       for (var i = 0; i < pendingPhotos.length; i++) {
         final photo = pendingPhotos[i];
         final id = photo['id'] as String;
         final fileName = (photo['fileName'] as String?) ?? 'photo_$id.jpg';
         final modifiedMillis = (photo['modifiedMillis'] as num?)?.toInt();
+        final isVideo = photo['isVideo'] == true;
 
         state = state.copyWith(
           currentBatchIndex: i + 1,
@@ -947,7 +1033,8 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
           continue;
         }
 
-        final targetFile = await _resolveUniqueFile(destDir, fileName);
+        final targetDir = organizeByDate ? _dateSubfolder(baseDestDir, modifiedMillis) : baseDestDir;
+        final targetFile = await _resolveUniqueFile(targetDir, fileName);
         final partFile = File('${targetFile.path}.localsend_part');
         final sink = partFile.openWrite();
         try {
@@ -971,8 +1058,14 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
               await partFile.delete();
             }
           } catch (_) {}
-          _logger.warning('Failed downloading auto-sync photo $fileName', e);
+          _logger.warning('Failed downloading auto-sync media $fileName', e);
           continue;
+        }
+
+        if (isVideo) {
+          downloadedVideos++;
+        } else {
+          downloadedPhotos++;
         }
 
         tracked.syncedIds.add(id);
@@ -988,18 +1081,47 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
         await _saveDesktopLedger();
       }
 
+      final totalBatchDownloaded = downloadedPhotos + downloadedVideos;
       state = state.copyWith(
         isSyncing: false,
         currentFileName: '',
+        lastBatchCount: totalBatchDownloaded > 0 ? totalBatchDownloaded : state.lastBatchCount,
       );
-      return (reached: true, pendingApprovalAlias: null);
+
+      if (totalBatchDownloaded > 0) {
+        final summaryParts = <String>[];
+        if (downloadedPhotos > 0) {
+          summaryParts.add('$downloadedPhotos 张照片');
+        }
+        if (downloadedVideos > 0) {
+          summaryParts.add('$downloadedVideos 个视频');
+        }
+        final summary = summaryParts.join('、');
+        unawaited(
+          showWindowsSyncNotification(
+            title: 'LocalSend · Jeff Modified',
+            body: '已自动同步 $summary（来自 $phoneAlias）\n保存位置：$baseDestDir',
+          ),
+        );
+        unawaited(updateTrayTooltip('LocalSend · Jeff Modified · 已自动同步 ${state.totalSyncedCount} 个文件'));
+      }
+
+      return (reached: true, onlineAlias: phoneAlias, pendingApprovalAlias: null);
     } catch (e) {
       _logger.warning('Error during auto photo sync with ${candidate.ip}', e);
       state = state.copyWith(isSyncing: false);
-      return (reached: true, pendingApprovalAlias: null);
+      return (reached: true, onlineAlias: phoneAlias, pendingApprovalAlias: null);
     } finally {
       client.close(force: true);
     }
+  }
+
+  String _dateSubfolder(String baseDestDir, int? modifiedMillis) {
+    final dt = modifiedMillis != null && modifiedMillis > 0 ? DateTime.fromMillisecondsSinceEpoch(modifiedMillis) : DateTime.now();
+    final y = dt.year.toString().padLeft(4, '0');
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    return p.join(baseDestDir, '$y-$m-$d');
   }
 
   Future<File> _resolveUniqueFile(String destDir, String rawFileName) async {

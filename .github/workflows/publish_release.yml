@@ -11,9 +11,13 @@ on:
         description: "Run ID containing localsend-android-apk artifact"
         required: true
         type: string
+      version:
+        description: "Release version (e.g. 1.19.3)"
+        default: "1.19.3"
+        type: string
       tag:
         description: "Release tag"
-        default: "v1.19.2-clash-fix"
+        default: "v1.19.3-jeff-mod"
         type: string
 
 permissions:
@@ -44,9 +48,9 @@ jobs:
       - name: Rename Android APKs
         run: |
           cd release-assets
-          mv app-arm64-v8a-release.apk LocalSend-1.19.2-clash-fix-android-arm64-v8a.apk
-          mv app-armeabi-v7a-release.apk LocalSend-1.19.2-clash-fix-android-armeabi-v7a.apk
-          mv app-x86_64-release.apk LocalSend-1.19.2-clash-fix-android-x86_64.apk
+          mv app-arm64-v8a-release.apk "LocalSend-${{ inputs.version }}-JeffMod-android-arm64-v8a.apk"
+          mv app-armeabi-v7a-release.apk "LocalSend-${{ inputs.version }}-JeffMod-android-armeabi-v7a.apk"
+          mv app-x86_64-release.apk "LocalSend-${{ inputs.version }}-JeffMod-android-x86_64.apk"
           ls -lh
 
       - name: Create GitHub Release
@@ -57,9 +61,11 @@ jobs:
           gh release create "${{ inputs.tag }}" release-assets/* \
             --repo "${{ github.repository }}" \
             --target main \
-            --title "LocalSend 1.19.2 (Clash Verge / TUN / VPN Fix)" \
-            --notes "Custom build based on LocalSend v1.19.2 with fixes for Clash Verge TUN/System Proxy and Android VPN:
-          - Auto-skip proxy TUN (Meta/Clash/Mihomo/Wintun/tun0/utun, 198.18.0.0/15) and APIPA (169.254.0.0/16) interfaces
-          - Prioritize RFC 1918 private LAN IPv4 over global IPv6 and virtual adapters
-          - Bind outbound LAN HTTP/HTTPS connections to the matching physical NIC IPv4 subnet
-          - Android: acquire WifiManager.MulticastLock and bind process to physical Wi-Fi/Ethernet network when VPN allows bypass"
+            --title "LocalSend v${{ inputs.version }} · Jeff Modified" \
+            --notes "LocalSend v${{ inputs.version }} · Jeff Modified（Clash Verge 修复 + 绕过企业防火墙全自动照片/视频同步）：
+          - 首页顶部新增醒目「同一 Wi-Fi」连接提醒、局域网 IP 显示与 v${{ inputs.version }} · Jeff Modified 版本标识
+          - 「保存到文件夹」直接放到首页接收界面，支持一键更改和打开；移除不使用的「通过链接接收」
+          - 自动按拍摄日期建子文件夹（YYYY-MM-DD）并同时自动同步手机相机照片与视频
+          - 同步完成后在 Windows 11 右下角弹出原生通知，显示同步数量与保存目录
+          - 极简设置页：删除主题/配色/语言/置顶/捐赠等冗余项，默认开启「关闭时最小化到托盘」
+          - Windows 程序更名为 LocalSend.exe，新增单文件安装包（Setup.exe）告别零散 DLL，并对 Rust 二进制做体积瘦身"

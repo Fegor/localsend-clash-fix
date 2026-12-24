@@ -19,6 +19,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.PowerManager
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.Settings
@@ -309,18 +310,31 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     } else {
                         pendingPhotoPermissionResult = result
-                        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            Manifest.permission.READ_MEDIA_IMAGES
+                        val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            arrayOf(
+                                Manifest.permission.READ_MEDIA_IMAGES,
+                                Manifest.permission.READ_MEDIA_VIDEO,
+                            )
                         } else {
-                            Manifest.permission.READ_EXTERNAL_STORAGE
+                            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
                         }
-                        requestPermissions(arrayOf(perm), REQUEST_CODE_PHOTO_PERMISSION)
+                        requestPermissions(perms, REQUEST_CODE_PHOTO_PERMISSION)
                     }
                 }
 
                 "listCameraPhotos" -> {
                     val sinceMillis = (call.argument<Number>("sinceMillis")?.toLong()) ?: 0L
-                    result.success(listCameraPhotos(sinceMillis))
+                    val includeVideos = call.argument<Boolean>("includeVideos") ?: true
+                    result.success(listCameraPhotos(sinceMillis, includeVideos))
+                }
+
+                "isBatteryOptimizationIgnored" -> {
+                    result.success(isBatteryOptimizationIgnored())
+                }
+
+                "requestIgnoreBatteryOptimization" -> {
+                    requestIgnoreBatteryOptimization()
+                    result.success(null)
                 }
 
                 else -> result.notImplemented()
@@ -337,47 +351,73 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun hasPhotoPermission(): Boolean {
-        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Manifest.permission.READ_MEDIA_IMAGES
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
         } else {
-            Manifest.permission.READ_EXTERNAL_STORAGE
+            checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
         }
-        return checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun hasVideoPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
+        } else {
+            checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    private fun isBatteryOptimizationIgnored(): Boolean {
+        val pm = applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+        return pm.isIgnoringBatteryOptimizations(packageName)
+    }
+
+    @SuppressLint("BatteryLife")
+    private fun requestIgnoreBatteryOptimization() {
+        try {
+            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                data = Uri.parse("package:$packageName")
+            }
+            startActivity(intent)
+        } catch (_: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (_: Exception) {
+            }
+        }
     }
 
     @Suppress("DEPRECATION")
-    private fun listCameraPhotos(sinceMillis: Long): List<Map<String, Any?>> {
-        if (!hasPhotoPermission()) {
-            return emptyList()
-        }
-
-        val photos = mutableListOf<Map<String, Any?>>()
-        val uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+    private fun queryDcimMedia(
+        uri: Uri,
+        idPrefix: String,
+        isVideo: Boolean,
+        sinceMillis: Long,
+        out: MutableList<Map<String, Any?>>,
+    ) {
         val hasRelativePath = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-
         val projection = mutableListOf(
-            MediaStore.Images.Media._ID,
-            MediaStore.Images.Media.DISPLAY_NAME,
-            MediaStore.Images.Media.SIZE,
-            MediaStore.Images.Media.DATE_MODIFIED,
-            MediaStore.Images.Media.DATE_TAKEN,
-            MediaStore.Images.Media.DATA,
+            MediaStore.MediaColumns._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.DATE_MODIFIED,
+            MediaStore.MediaColumns.DATE_TAKEN,
+            MediaStore.MediaColumns.DATA,
         )
         if (hasRelativePath) {
-            projection.add(MediaStore.Images.Media.RELATIVE_PATH)
+            projection.add(MediaStore.MediaColumns.RELATIVE_PATH)
         }
 
         val selectionParts = mutableListOf<String>()
-        selectionParts.add("${MediaStore.Images.Media.SIZE} > 0")
+        selectionParts.add("${MediaStore.MediaColumns.SIZE} > 0")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            selectionParts.add("${MediaStore.Images.Media.IS_PENDING} = 0")
+            selectionParts.add("${MediaStore.MediaColumns.IS_PENDING} = 0")
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            selectionParts.add("${MediaStore.Images.Media.IS_TRASHED} = 0")
+            selectionParts.add("${MediaStore.MediaColumns.IS_TRASHED} = 0")
         }
 
         val selection = selectionParts.joinToString(" AND ")
-        val sortOrder = "${MediaStore.Images.Media.DATE_MODIFIED} DESC"
+        val sortOrder = "${MediaStore.MediaColumns.DATE_MODIFIED} DESC"
 
         var cursor: Cursor? = null
         try {
@@ -389,15 +429,15 @@ class MainActivity : FlutterActivity() {
                 sortOrder,
             )
             if (cursor != null) {
-                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
-                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
-                val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
-                val modCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
-                val takenCol = cursor.getColumnIndex(MediaStore.Images.Media.DATE_TAKEN)
-                val dataCol = cursor.getColumnIndex(MediaStore.Images.Media.DATA)
-                val relCol = if (hasRelativePath) cursor.getColumnIndex(MediaStore.Images.Media.RELATIVE_PATH) else -1
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+                val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+                val modCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
+                val takenCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_TAKEN)
+                val dataCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+                val relCol = if (hasRelativePath) cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH) else -1
 
-                while (cursor.moveToNext() && photos.size < 500) {
+                while (cursor.moveToNext() && out.size < 500) {
                     val id = cursor.getLong(idCol)
                     val name = cursor.getString(nameCol) ?: continue
                     val size = cursor.getLong(sizeCol)
@@ -411,20 +451,20 @@ class MainActivity : FlutterActivity() {
                     val dataPath = if (dataCol >= 0) cursor.getString(dataCol) else null
                     val relPath = if (relCol >= 0) cursor.getString(relCol) else null
                     val pathCheck = (relPath ?: dataPath ?: "").lowercase(Locale.ROOT)
-                    // Focus on camera / DCIM photos rather than app cache thumbnails.
                     if (!pathCheck.contains("dcim")) {
                         continue
                     }
 
                     val contentUri = ContentUris.withAppendedId(uri, id).toString()
-                    photos.add(
+                    out.add(
                         mapOf(
-                            "id" to id.toString(),
+                            "id" to "$idPrefix$id",
                             "fileName" to name,
                             "size" to size,
                             "modifiedMillis" to timestampMs,
                             "uri" to contentUri,
                             "path" to dataPath,
+                            "isVideo" to isVideo,
                         )
                     )
                 }
@@ -433,10 +473,30 @@ class MainActivity : FlutterActivity() {
         } finally {
             cursor?.close()
         }
+    }
 
-        // Return oldest-first so chronological order is preserved when syncing.
-        photos.reverse()
-        return photos
+    private fun listCameraPhotos(sinceMillis: Long, includeVideos: Boolean): List<Map<String, Any?>> {
+        val items = mutableListOf<Map<String, Any?>>()
+        if (hasPhotoPermission()) {
+            queryDcimMedia(
+                uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                idPrefix = "img_",
+                isVideo = false,
+                sinceMillis = sinceMillis,
+                out = items,
+            )
+        }
+        if (includeVideos && hasVideoPermission()) {
+            queryDcimMedia(
+                uri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                idPrefix = "vid_",
+                isVideo = true,
+                sinceMillis = sinceMillis,
+                out = items,
+            )
+        }
+        items.sortBy { (it["modifiedMillis"] as? Long) ?: 0L }
+        return if (items.size > 500) items.takeLast(500) else items
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

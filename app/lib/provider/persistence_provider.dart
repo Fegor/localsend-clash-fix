@@ -486,7 +486,7 @@ class PersistenceService {
   }
 
   bool isMinimizeToTray() {
-    return _prefs.getBool(_minimizeToTray) ?? false;
+    return _prefs.getBool(_minimizeToTray) ?? true;
   }
 
   Future<void> setMinimizeToTray(bool minimizeToTray) async {

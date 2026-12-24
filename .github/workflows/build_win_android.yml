@@ -1,10 +1,10 @@
-name: Build Windows & Android (Clash Fix)
+name: Build Windows & Android (Jeff Modified)
 
 on:
   workflow_dispatch:
     inputs:
       build_windows:
-        description: "Build Windows x64 portable ZIP"
+        description: "Build Windows x64 Setup EXE and portable ZIP"
         type: boolean
         default: true
       build_android:
@@ -26,6 +26,13 @@ jobs:
 
       - name: Checkout repository
         uses: actions/checkout@v6
+
+      - name: Extract app version
+        id: meta
+        run: |
+          $line = Select-String -Path app\pubspec.yaml -Pattern '^version:\s*([0-9]+\.[0-9]+\.[0-9]+)'
+          $version = $line.Matches[0].Groups[1].Value
+          echo "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: Install unzip
         run: choco install unzip --no-progress -y
@@ -53,6 +60,16 @@ jobs:
         working-directory: app
         run: flutter build windows
 
+      - name: Build single-file Windows Setup EXE (Inno Setup)
+        run: |
+          New-Item -ItemType Directory -Force -Path "${{ runner.temp }}\inno" | Out-Null
+          Copy-Item -Path "app\build\windows\x64\runner\Release\*" -Destination "${{ runner.temp }}\inno" -Recurse
+          Copy-Item -Path "app\assets\packaging\logo.ico" -Destination "${{ runner.temp }}\inno"
+          Copy-Item -Path "support\build\windows\x64\*" -Destination "${{ runner.temp }}\inno" -Recurse
+          New-Item -ItemType Directory -Force -Path "${{ runner.temp }}\inno-result" | Out-Null
+          iscc /DSkipSignTool /DSkipMsixHelper "/DPayloadDir=${{ runner.temp }}\inno" "/DResultDir=${{ runner.temp }}\inno-result" support\scripts\compile_windows_exe-inno.iss
+          Copy-Item -Path "${{ runner.temp }}\inno-result\localsend.exe" -Destination "app\LocalSend-${{ steps.meta.outputs.version }}-JeffMod-Setup.exe"
+
       - name: Package portable Windows build
         working-directory: app
         run: |
@@ -62,14 +79,16 @@ jobs:
           Copy-Item ../support/build/windows/x64/vcruntime140_1.dll build/windows/x64/runner/Release/
           Remove-Item -ErrorAction SilentlyContinue build/windows/x64/runner/Release/localsend_msix_helper.msix
           Remove-Item -ErrorAction SilentlyContinue build/windows/x64/runner/Release/install_msix_helper.ps1
-          Remove-Item -ErrorAction SilentlyContinue build/windows/x64/runner/Release/localsend_app.exe.manifest
-          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath "LocalSend-1.19.2-clash-fix-windows-x86-64.zip"
+          Remove-Item -ErrorAction SilentlyContinue build/windows/x64/runner/Release/LocalSend.exe.manifest
+          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath "LocalSend-${{ steps.meta.outputs.version }}-JeffMod-windows-x64-portable.zip"
 
-      - name: Upload Windows ZIP
+      - name: Upload Windows artifacts
         uses: actions/upload-artifact@v6
         with:
           name: localsend-windows-x64
-          path: app/LocalSend-1.19.2-clash-fix-windows-x86-64.zip
+          path: |
+            app/LocalSend-${{ steps.meta.outputs.version }}-JeffMod-Setup.exe
+            app/LocalSend-${{ steps.meta.outputs.version }}-JeffMod-windows-x64-portable.zip
           if-no-files-found: error
 
   build_android_apk:

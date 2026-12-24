@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/gen/strings.g.dart';
@@ -8,7 +9,6 @@ import 'package:localsend_app/pages/changelog_page.dart';
 import 'package:localsend_app/pages/home_page.dart';
 import 'package:localsend_app/pages/home_page_controller.dart';
 import 'package:localsend_app/pages/receive_history_page.dart';
-import 'package:localsend_app/pages/web_share_page.dart';
 import 'package:localsend_app/provider/animation_provider.dart';
 import 'package:localsend_app/provider/auto_photo_sync_provider.dart';
 import 'package:localsend_app/provider/favorites_provider.dart';
@@ -17,11 +17,15 @@ import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
 import 'package:localsend_app/provider/network/scan_facade.dart';
 import 'package:localsend_app/provider/network/server/server_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
+import 'package:localsend_app/provider/version_provider.dart';
 import 'package:localsend_app/provider/whats_new_provider.dart';
 import 'package:localsend_app/util/device_type_ext.dart';
 import 'package:localsend_app/util/favorites.dart';
 import 'package:localsend_app/util/ip_helper.dart';
+import 'package:localsend_app/util/native/macos_channel.dart';
 import 'package:localsend_app/util/native/open_folder.dart';
+import 'package:localsend_app/util/native/pick_directory_path.dart';
+import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/widget/animations/initial_fade_transition.dart';
 import 'package:localsend_app/widget/column_list_view.dart';
 import 'package:localsend_app/widget/custom_icon_button.dart';
@@ -135,6 +139,21 @@ class _ReceiveTabState extends State<ReceiveTab> with Refena {
         _showHistoryButton = false;
       });
     }
+  }
+
+  Future<void> _pickSaveFolder() async {
+    final directory = await pickDirectoryPath();
+    if (directory != null) {
+      if (defaultTargetPlatform == TargetPlatform.macOS) {
+        await persistDestinationFolderAccess(directory);
+      }
+      await ref.notifier(settingsProvider).setDestination(directory);
+    }
+  }
+
+  Future<void> _openSaveFolder() async {
+    final dir = await ref.notifier(autoPhotoSyncProvider).getDestinationDir();
+    await openFolder(folderPath: dir);
   }
 
   Future<void> _openPullDialog(Device device, String? nameOverride) async {
@@ -291,11 +310,13 @@ class _ReceiveTabState extends State<ReceiveTab> with Refena {
   @override
   Widget build(BuildContext context) {
     final alias = context.watch(settingsProvider.select((s) => s.alias));
+    final destination = context.watch(settingsProvider.select((s) => s.destination));
     final serverState = context.watch(serverProvider);
     final localIps = context.watch(localIpProvider.select((s) => s.localIps));
     final nearbyDevices = context.watch(nearbyDevicesProvider.select((s) => s.devices)).values.where((d) => d.ip != null).toList();
     final favorites = context.watch(favoritesProvider);
     final autoSync = context.watch(autoPhotoSyncProvider);
+    final versionText = context.watch(versionProvider).maybeWhen(data: (v) => 'v${v.version}', orElse: () => 'v1.19.3');
     final readyDevices = nearbyDevices.where((d) => d.download || _probedReadyFingerprints.contains(d.fingerprint)).toList();
 
     return Stack(
@@ -304,14 +325,21 @@ class _ReceiveTabState extends State<ReceiveTab> with Refena {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: ResponsiveListView.defaultMaxWidth),
             child: Padding(
-              padding: const EdgeInsets.all(30),
+              padding: const EdgeInsets.fromLTRB(24, 58, 24, 24),
               child: ColumnListView(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  Center(
+                    child: _WifiReminderBanner(
+                      online: serverState != null && localIps.isNotEmpty,
+                      primaryIp: localIps.isNotEmpty ? localIps.first : null,
+                    ),
+                  ),
                   Expanded(
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
+                        const SizedBox(height: 16),
                         InitialFadeTransition(
                           duration: const Duration(milliseconds: 300),
                           delay: const Duration(milliseconds: 200),
@@ -329,30 +357,40 @@ class _ReceiveTabState extends State<ReceiveTab> with Refena {
                         ),
                         FittedBox(
                           fit: BoxFit.scaleDown,
-                          child: Text(serverState?.alias ?? alias, style: const TextStyle(fontSize: 48)),
+                          child: Text(serverState?.alias ?? alias, style: const TextStyle(fontSize: 42, fontWeight: FontWeight.w600)),
                         ),
                         InitialFadeTransition(
                           duration: const Duration(milliseconds: 300),
-                          delay: const Duration(milliseconds: 500),
+                          delay: const Duration(milliseconds: 400),
                           child: Text(
                             serverState == null ? t.general.offline : localIps.map((ip) => '#${ip.visualId}').toSet().join(' '),
-                            style: const TextStyle(fontSize: 24),
+                            style: TextStyle(
+                              fontSize: 20,
+                              color: Theme.of(context).colorScheme.onSurfaceVariant,
+                            ),
                             textAlign: TextAlign.center,
                           ),
                         ),
                         if (autoSync.running)
                           Padding(
-                            padding: const EdgeInsets.only(top: 22),
+                            padding: const EdgeInsets.only(top: 18),
                             child: _AutoPhotoSyncCard(
                               state: autoSync,
                               onApprove: () => unawaited(ref.notifier(autoPhotoSyncProvider).approvePendingClient()),
                               onReject: () => ref.notifier(autoPhotoSyncProvider).rejectPendingClient(),
                               onRequestPermission: () => unawaited(ref.notifier(autoPhotoSyncProvider).requestAndroidPhotoPermission()),
+                              onRequestBatteryExemption: () => unawaited(ref.notifier(autoPhotoSyncProvider).requestAndroidBatteryExemption()),
                               onSyncNow: () => unawaited(ref.notifier(autoPhotoSyncProvider).syncNow()),
-                              onOpenFolder: () => unawaited(() async {
-                                final dir = await ref.notifier(autoPhotoSyncProvider).getDestinationDir();
-                                await openFolder(folderPath: dir);
-                              }()),
+                            ),
+                          ),
+                        if (checkPlatformWithFileSystem())
+                          Padding(
+                            padding: const EdgeInsets.only(top: 12),
+                            child: _SaveFolderCard(
+                              destination: destination,
+                              organizeByDate: autoSync.organizeByDate,
+                              onChangeFolder: () => unawaited(_pickSaveFolder()),
+                              onOpenFolder: () => unawaited(_openSaveFolder()),
                             ),
                           ),
                         AnimatedSize(
@@ -361,7 +399,7 @@ class _ReceiveTabState extends State<ReceiveTab> with Refena {
                           child: readyDevices.isEmpty
                               ? const SizedBox.shrink()
                               : Padding(
-                                  padding: const EdgeInsets.only(top: 24),
+                                  padding: const EdgeInsets.only(top: 14),
                                   child: Column(
                                     children: [
                                       for (final device in readyDevices)
@@ -379,39 +417,27 @@ class _ReceiveTabState extends State<ReceiveTab> with Refena {
                                   ),
                                 ),
                         ),
+                        const SizedBox(height: 12),
                       ],
                     ),
                   ),
                   Padding(
-                    padding: const EdgeInsets.only(top: 10),
+                    padding: const EdgeInsets.only(top: 6),
                     child: Center(
-                      child: Wrap(
-                        alignment: WrapAlignment.center,
-                        spacing: 12,
-                        runSpacing: 10,
-                        children: [
-                          FilledButton.tonalIcon(
-                            onPressed: () => unawaited(_onTapManualPull(nearbyDevices, readyDevices)),
-                            icon: const Icon(Icons.download_rounded, size: 18),
-                            label: const Text('从附近设备拉取'),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: () async {
-                              await context.global.dispatchAsync(NavigateAction.push(const WebSharePage()));
-                            },
-                            icon: const Icon(Icons.language),
-                            label: Text(t.receiveTab.link),
-                          ),
-                        ],
+                      child: FilledButton.tonalIcon(
+                        onPressed: () => unawaited(_onTapManualPull(nearbyDevices, readyDevices)),
+                        icon: const Icon(Icons.download_rounded, size: 18),
+                        label: const Text('从附近设备拉取'),
                       ),
                     ),
                   ),
-                  const SizedBox(height: 15),
+                  const SizedBox(height: 10),
                 ],
               ),
             ),
           ),
         ),
+        _VersionBrandBadge(versionText: versionText),
         _InfoBox(
           serverState: serverState,
           localIps: localIps,
@@ -427,22 +453,235 @@ class _ReceiveTabState extends State<ReceiveTab> with Refena {
   }
 }
 
+class _VersionBrandBadge extends StatelessWidget {
+  final String versionText;
+
+  const _VersionBrandBadge({required this.versionText});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
+    return Align(
+      alignment: Alignment.topLeft,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: colors.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.6)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.verified_rounded, size: 15, color: colors.primary),
+              const SizedBox(width: 6),
+              Text(
+                '$versionText · Jeff Modified',
+                style: textTheme.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: colors.onSurface,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _WifiReminderBanner extends StatelessWidget {
+  final bool online;
+  final String? primaryIp;
+
+  const _WifiReminderBanner({
+    required this.online,
+    required this.primaryIp,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final accentColor = online ? colors.primary : colors.error;
+    final bgColor = online ? colors.primaryContainer.withValues(alpha: 0.52) : colors.errorContainer.withValues(alpha: 0.6);
+
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 460),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: bgColor,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: accentColor.withValues(alpha: 0.25)),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              online ? Icons.wifi_rounded : Icons.wifi_off_rounded,
+              size: 19,
+              color: accentColor,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                online ? '请确保电脑与手机连接在同一个 Wi-Fi 下' : '未检测到局域网 Wi-Fi，请检查网络连接',
+                style: textTheme.labelLarge?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: online ? colors.onPrimaryContainer : colors.onErrorContainer,
+                ),
+              ),
+            ),
+            if (online && primaryIp != null) ...[
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: colors.surface.withValues(alpha: 0.72),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  primaryIp!,
+                  style: textTheme.labelSmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SaveFolderCard extends StatelessWidget {
+  final String? destination;
+  final bool organizeByDate;
+  final VoidCallback onChangeFolder;
+  final VoidCallback onOpenFolder;
+
+  const _SaveFolderCard({
+    required this.destination,
+    required this.organizeByDate,
+    required this.onChangeFolder,
+    required this.onOpenFolder,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final displayPath = destination ?? '默认下载文件夹 (Downloads)';
+
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 460),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          color: colors.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: colors.primary.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(11),
+              ),
+              child: Icon(Icons.folder_rounded, color: colors.primary, size: 21),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Text('保存到文件夹', style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+                      if (organizeByDate) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: colors.primaryContainer.withValues(alpha: 0.75),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            '按日期归档',
+                            style: textTheme.labelSmall?.copyWith(
+                              color: colors.onPrimaryContainer,
+                              fontSize: 10,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Tooltip(
+                    message: displayPath,
+                    child: Text(
+                      displayPath,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            TextButton(
+              onPressed: onChangeFolder,
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              ),
+              child: const Text('更改'),
+            ),
+            IconButton(
+              tooltip: '打开文件夹',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.folder_open_rounded, size: 20),
+              onPressed: onOpenFolder,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _AutoPhotoSyncCard extends StatelessWidget {
   final AutoPhotoSyncState state;
   final VoidCallback onApprove;
   final VoidCallback onReject;
   final VoidCallback onRequestPermission;
+  final VoidCallback onRequestBatteryExemption;
   final VoidCallback onSyncNow;
-  final VoidCallback onOpenFolder;
 
   const _AutoPhotoSyncCard({
     required this.state,
     required this.onApprove,
     required this.onReject,
     required this.onRequestPermission,
+    required this.onRequestBatteryExemption,
     required this.onSyncNow,
-    required this.onOpenFolder,
   });
+
+  String _formatTime(DateTime dt) {
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    return '$hh:$mm';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -453,7 +692,7 @@ class _AutoPhotoSyncCard extends StatelessWidget {
     final pending = state.pendingPairing;
     if (state.isAndroidServer && pending != null) {
       return ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440),
+        constraints: const BoxConstraints(maxWidth: 460),
         child: Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
@@ -470,7 +709,7 @@ class _AutoPhotoSyncCard extends StatelessWidget {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      '允许 ${pending.alias} 自动同步照片？',
+                      '允许 ${pending.alias} 自动同步照片和视频？',
                       style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
                     ),
                   ),
@@ -478,7 +717,7 @@ class _AutoPhotoSyncCard extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               Text(
-                '只需授权一次。之后回到办公室连接同一 Wi-Fi，电脑将自动静默拉取新照片，无需任何操作。',
+                '只需授权一次。之后回到办公室连接同一 Wi-Fi，电脑将自动静默拉取新照片和视频，无需任何操作。',
                 style: textTheme.bodySmall?.copyWith(color: colors.onPrimaryContainer.withValues(alpha: 0.85)),
               ),
               const SizedBox(height: 12),
@@ -499,7 +738,7 @@ class _AutoPhotoSyncCard extends StatelessWidget {
     // Android: missing media permission prompt.
     if (state.isAndroidServer && !state.hasPhotoPermission) {
       return ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440),
+        constraints: const BoxConstraints(maxWidth: 460),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           decoration: BoxDecoration(
@@ -512,7 +751,7 @@ class _AutoPhotoSyncCard extends StatelessWidget {
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  '授予相册权限即可开启回办公室自动同步照片',
+                  '授予相册与视频权限即可开启回办公室自动同步',
                   style: textTheme.bodySmall,
                 ),
               ),
@@ -527,7 +766,7 @@ class _AutoPhotoSyncCard extends StatelessWidget {
     // Desktop: waiting for one-time tap on phone.
     if (!state.isAndroidServer && state.waitingApprovalPhoneAlias != null) {
       return ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440),
+        constraints: const BoxConstraints(maxWidth: 460),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           decoration: BoxDecoration(
@@ -551,11 +790,11 @@ class _AutoPhotoSyncCard extends StatelessWidget {
       );
     }
 
-    // Desktop: actively syncing photos in the background.
+    // Desktop: actively syncing photos/videos in the background.
     if (!state.isAndroidServer && state.isSyncing) {
       final progress = state.currentBatchTotal > 0 ? (state.currentBatchIndex / state.currentBatchTotal).clamp(0.0, 1.0) : null;
       return ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440),
+        constraints: const BoxConstraints(maxWidth: 460),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           decoration: BoxDecoration(
@@ -569,7 +808,7 @@ class _AutoPhotoSyncCard extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    '正在自动同步照片 (${state.currentBatchIndex}/${state.currentBatchTotal})',
+                    '正在自动同步 (${state.currentBatchIndex}/${state.currentBatchTotal})',
                     style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
                   ),
                   SizedBox(
@@ -599,12 +838,15 @@ class _AutoPhotoSyncCard extends StatelessWidget {
       );
     }
 
-    // Calm idle status pill on both Android and Desktop.
+    // Calm idle status card on both Android and Desktop.
+    final bool hasOnlinePhone = state.onlinePhoneAliases.isNotEmpty;
     final String title;
     if (state.isAndroidServer) {
-      title = state.trustedClientCount > 0 ? '自动照片同步已就绪' : '自动照片同步待配对';
+      title = state.trustedClientCount > 0 ? '自动照片/视频同步已就绪' : '自动同步待配对';
+    } else if (hasOnlinePhone) {
+      title = '已连接手机：${state.onlinePhoneAliases.join('、')}';
     } else {
-      title = '自动相册同步运行中';
+      title = '自动同步待命中';
     }
 
     final String subtitle;
@@ -612,71 +854,110 @@ class _AutoPhotoSyncCard extends StatelessWidget {
       subtitle = state.notice!;
     } else if (state.isAndroidServer) {
       if (state.totalSyncedCount > 0) {
-        subtitle = '本次已同步 ${state.totalSyncedCount} 张照片至 ${state.lastPeerAlias ?? '电脑'}';
+        subtitle = '本次已同步 ${state.totalSyncedCount} 个文件至 ${state.lastPeerAlias ?? '电脑'}';
       } else if (state.trustedClientCount > 0) {
-        subtitle = '回到同一 Wi-Fi 后将自动同步新照片';
+        subtitle = '回到同一 Wi-Fi 后将自动静默同步新照片与视频';
       } else {
         subtitle = '电脑端打开 LocalSend 后将自动发起一次性授权';
       }
     } else {
+      final modeTag = state.syncVideos ? '照片+视频' : '仅照片';
       if (state.totalSyncedCount > 0) {
-        final suffix = state.lastPeerAlias != null ? ' · ${state.lastPeerAlias}' : '';
-        subtitle = '已自动保存 ${state.totalSyncedCount} 张照片$suffix';
+        final timeText = state.lastSyncedAt != null ? ' · ${_formatTime(state.lastSyncedAt!)}' : '';
+        final peerText = state.lastPeerAlias != null ? ' · ${state.lastPeerAlias}' : '';
+        subtitle = '已自动保存 ${state.totalSyncedCount} 个文件$peerText$timeText ($modeTag)';
       } else {
-        subtitle = '手机连入同一 Wi-Fi 后将自动把新照片同步到保存文件夹';
+        subtitle = '手机连入同一 Wi-Fi 后将自动同步$modeTag到下方文件夹';
       }
     }
 
+    final statusDotColor = state.isAndroidServer
+        ? (state.trustedClientCount > 0 ? Colors.green : Colors.amber)
+        : (hasOnlinePhone ? Colors.green : colors.primary);
+
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 440),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        decoration: BoxDecoration(
-          color: colors.surfaceContainerHigh,
-          borderRadius: BorderRadius.circular(18),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 9,
-              height: 9,
-              decoration: const BoxDecoration(
-                color: Colors.green,
-                shape: BoxShape.circle,
-              ),
+      constraints: const BoxConstraints(maxWidth: 460),
+      child: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(
+              color: colors.surfaceContainerHigh,
+              borderRadius: BorderRadius.circular(18),
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+            child: Row(
+              children: [
+                Container(
+                  width: 9,
+                  height: 9,
+                  decoration: BoxDecoration(
+                    color: statusDotColor,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+                if (!state.isAndroidServer)
+                  IconButton(
+                    tooltip: '立即检查同步',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.sync_rounded, size: 20),
+                    onPressed: onSyncNow,
+                  ),
+              ],
+            ),
+          ),
+          if (state.isAndroidServer && !state.batteryOptimizationIgnored) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: colors.secondaryContainer.withValues(alpha: 0.6),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Row(
                 children: [
-                  Text(title, style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
+                  Icon(Icons.battery_saver_rounded, size: 19, color: colors.onSecondaryContainer),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      '建议忽略电池优化，防止锁屏后后台同步被系统暂停',
+                      style: textTheme.bodySmall?.copyWith(color: colors.onSecondaryContainer),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.tonal(
+                    onPressed: onRequestBatteryExemption,
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    ),
+                    child: const Text('去设置'),
                   ),
                 ],
               ),
             ),
-            if (!state.isAndroidServer) ...[
-              IconButton(
-                tooltip: '立即检查同步',
-                visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.sync_rounded, size: 20),
-                onPressed: onSyncNow,
-              ),
-              IconButton(
-                tooltip: '打开保存文件夹',
-                visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.folder_open_rounded, size: 20),
-                onPressed: onOpenFolder,
-              ),
-            ],
           ],
-        ),
+        ],
       ),
     );
   }
@@ -700,7 +981,7 @@ class _IncomingReadyCard extends StatelessWidget {
     final displayName = nameOverride ?? device.alias;
 
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 440),
+      constraints: const BoxConstraints(maxWidth: 460),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         decoration: BoxDecoration(

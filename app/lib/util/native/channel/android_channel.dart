@@ -113,6 +113,7 @@ class AndroidCameraPhoto {
   final int modifiedMillis;
   final String uri;
   final String? path;
+  final bool isVideo;
 
   const AndroidCameraPhoto({
     required this.id,
@@ -121,13 +122,18 @@ class AndroidCameraPhoto {
     required this.modifiedMillis,
     required this.uri,
     required this.path,
+    this.isVideo = false,
   });
 }
 
-Future<List<AndroidCameraPhoto>> listCameraPhotosAndroid({required int sinceMillis}) async {
+Future<List<AndroidCameraPhoto>> listCameraPhotosAndroid({
+  required int sinceMillis,
+  bool includeVideos = true,
+}) async {
   try {
     final result = await _methodChannel.invokeMethod<List>('listCameraPhotos', {
       'sinceMillis': sinceMillis,
+      'includeVideos': includeVideos,
     });
     if (result == null) {
       return const [];
@@ -141,11 +147,29 @@ Future<List<AndroidCameraPhoto>> listCameraPhotosAndroid({required int sinceMill
         modifiedMillis: (map['modifiedMillis'] as num).toInt(),
         uri: map['uri'] as String,
         path: map['path'] as String?,
+        isVideo: map['isVideo'] == true,
       );
     }).toList();
   } catch (e) {
     _logger.warning('Could not list camera photos', e);
     return const [];
+  }
+}
+
+Future<bool> isBatteryOptimizationIgnoredAndroid() async {
+  try {
+    return await _methodChannel.invokeMethod<bool>('isBatteryOptimizationIgnored') ?? true;
+  } catch (e) {
+    _logger.warning('Could not check battery optimization status', e);
+    return true;
+  }
+}
+
+Future<void> requestIgnoreBatteryOptimizationAndroid() async {
+  try {
+    await _methodChannel.invokeMethod<void>('requestIgnoreBatteryOptimization');
+  } catch (e) {
+    _logger.warning('Could not open battery optimization settings', e);
   }
 }
 

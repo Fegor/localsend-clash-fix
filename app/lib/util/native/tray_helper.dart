@@ -15,6 +15,8 @@ final _logger = Logger('TrayHelper');
 
 enum TrayEntry {
   open,
+  openFolder,
+  syncNow,
   close,
 }
 
@@ -50,8 +52,19 @@ Future<void> initTray() async {
     final items = [
       tm.MenuItem(
         key: TrayEntry.open.name,
-        label: t.tray.open,
+        label: '打开主界面',
       ),
+      if (checkPlatform([TargetPlatform.windows])) ...[
+        tm.MenuItem(
+          key: TrayEntry.openFolder.name,
+          label: '打开照片文件夹',
+        ),
+        tm.MenuItem(
+          key: TrayEntry.syncNow.name,
+          label: '立即检查同步',
+        ),
+      ],
+      tm.MenuItem.separator(),
       tm.MenuItem(
         key: TrayEntry.close.name,
         label: defaultTargetPlatform == TargetPlatform.windows ? t.tray.closeWindows : t.tray.close,
@@ -61,7 +74,7 @@ Future<void> initTray() async {
     // No Linux implementation for setToolTip available as of tray_manager 0.2.2
     // https://pub.dev/packages/tray_manager#api
     if (!checkPlatform([TargetPlatform.linux])) {
-      await tm.trayManager.setToolTip(t.appName);
+      await tm.trayManager.setToolTip('LocalSend · Jeff Modified');
     }
   } catch (e) {
     _logger.warning('Failed to init tray', e);
@@ -98,6 +111,17 @@ Future<void> showFromTray() async {
     RefenaScope.defaultRef.notifier(sleepProvider).setState((_) => false);
   } catch (e) {
     _logger.warning('Failed to update sleep state (Refena not yet initialized)', e);
+  }
+}
+
+Future<void> updateTrayTooltip(String tooltip) async {
+  if (!checkPlatformHasTray() || checkPlatform([TargetPlatform.linux])) {
+    return;
+  }
+  try {
+    await tm.trayManager.setToolTip(tooltip);
+  } catch (e) {
+    _logger.warning('Failed to update tray tooltip', e);
   }
 }
 
