@@ -2,10 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/model/state/server/server_state.dart';
-import 'package:localsend_app/pages/changelog_page.dart';
 import 'package:localsend_app/pages/home_page.dart';
 import 'package:localsend_app/pages/home_page_controller.dart';
 import 'package:localsend_app/pages/receive_history_page.dart';
@@ -17,8 +15,6 @@ import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
 import 'package:localsend_app/provider/network/scan_facade.dart';
 import 'package:localsend_app/provider/network/server/server_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
-import 'package:localsend_app/provider/version_provider.dart';
-import 'package:localsend_app/provider/whats_new_provider.dart';
 import 'package:localsend_app/util/device_type_ext.dart';
 import 'package:localsend_app/util/favorites.dart';
 import 'package:localsend_app/util/ip_helper.dart';
@@ -30,13 +26,11 @@ import 'package:localsend_app/widget/animations/initial_fade_transition.dart';
 import 'package:localsend_app/widget/column_list_view.dart';
 import 'package:localsend_app/widget/custom_icon_button.dart';
 import 'package:localsend_app/widget/dialogs/pull_from_peer_dialog.dart';
-import 'package:localsend_app/widget/dialogs/whats_new_dialog.dart';
 import 'package:localsend_app/widget/local_send_logo.dart';
 import 'package:localsend_app/widget/responsive_list_view.dart';
 import 'package:localsend_app/widget/rotating_widget.dart';
 import 'package:localsend_isolates/model/device.dart';
 import 'package:localsend_isolates/util/sleep.dart';
-import 'package:refena_flutter/addons.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';
 
@@ -154,6 +148,85 @@ class _ReceiveTabState extends State<ReceiveTab> with Refena {
   Future<void> _openSaveFolder() async {
     final dir = await ref.notifier(autoPhotoSyncProvider).getDestinationDir();
     await openFolder(folderPath: dir);
+  }
+
+  Future<void> _showPhoneBindPicker(List<UnpairedPhoneCandidate> phones) async {
+    final selected = await showDialog<UnpairedPhoneCandidate>(
+      context: context,
+      builder: (context) {
+        final colors = Theme.of(context).colorScheme;
+        return Dialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 400),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    '选择要绑定的手机',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '绑定后本电脑只会同步所选手机，不会误连局域网内其他同事的设备。',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                  ),
+                  const SizedBox(height: 12),
+                  for (final phone in phones)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Material(
+                        color: colors.surfaceContainerHigh,
+                        borderRadius: BorderRadius.circular(12),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: () => Navigator.of(context).pop(phone),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                            child: Row(
+                              children: [
+                                Icon(Icons.smartphone_rounded, size: 22, color: colors.primary),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(phone.alias, style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+                                      Text(
+                                        phone.ip,
+                                        style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Icon(Icons.link_rounded, size: 18, color: colors.primary),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: const Text('取消'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+
+    if (selected != null && mounted) {
+      await ref.notifier(autoPhotoSyncProvider).selectPhoneToPair(selected.fingerprint);
+    }
   }
 
   Future<void> _openPullDialog(Device device, String? nameOverride) async {
@@ -316,8 +389,9 @@ class _ReceiveTabState extends State<ReceiveTab> with Refena {
     final nearbyDevices = context.watch(nearbyDevicesProvider.select((s) => s.devices)).values.where((d) => d.ip != null).toList();
     final favorites = context.watch(favoritesProvider);
     final autoSync = context.watch(autoPhotoSyncProvider);
-    final versionText = context.watch(versionProvider).maybeWhen(data: (v) => 'v${v.version}', orElse: () => 'v1.19.3');
     final readyDevices = nearbyDevices.where((d) => d.download || _probedReadyFingerprints.contains(d.fingerprint)).toList();
+
+    final bool isPeerConnected = autoSync.isAndroidServer ? autoSync.trustedClientCount > 0 : autoSync.onlinePhoneAliases.isNotEmpty;
 
     return Stack(
       children: [
@@ -325,21 +399,44 @@ class _ReceiveTabState extends State<ReceiveTab> with Refena {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: ResponsiveListView.defaultMaxWidth),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(24, 58, 24, 24),
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
               child: ColumnListView(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Center(
-                    child: _WifiReminderBanner(
-                      online: serverState != null && localIps.isNotEmpty,
-                      primaryIp: localIps.isNotEmpty ? localIps.first : null,
-                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _WifiReminderBanner(
+                          online: serverState != null && localIps.isNotEmpty,
+                          connected: isPeerConnected,
+                          isAndroidServer: autoSync.isAndroidServer,
+                          primaryIp: localIps.isNotEmpty ? localIps.first : null,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      if (!_showAdvanced)
+                        AnimatedOpacity(
+                          opacity: _showHistoryButton ? 1 : 0,
+                          duration: const Duration(milliseconds: 200),
+                          child: CustomIconButton(
+                            onPressed: () async {
+                              await context.push(() => const ReceiveHistoryPage());
+                            },
+                            child: const Icon(Icons.history),
+                          ),
+                        ),
+                      CustomIconButton(
+                        key: const ValueKey('info-btn'),
+                        onPressed: _toggleAdvanced,
+                        child: const Icon(Icons.info),
+                      ),
+                    ],
                   ),
                   Expanded(
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        const SizedBox(height: 16),
+                        const SizedBox(height: 10),
                         InitialFadeTransition(
                           duration: const Duration(milliseconds: 300),
                           delay: const Duration(milliseconds: 200),
@@ -350,22 +447,23 @@ class _ReceiveTabState extends State<ReceiveTab> with Refena {
                               return RotatingWidget(
                                 duration: const Duration(seconds: 15),
                                 spinning: serverState != null && animations && activeTab == HomeTab.receive,
-                                child: const LocalSendLogo(withText: false),
+                                child: const LocalSendLogo(withText: false, size: 104),
                               );
                             },
                           ),
                         ),
+                        const SizedBox(height: 6),
                         FittedBox(
                           fit: BoxFit.scaleDown,
-                          child: Text(serverState?.alias ?? alias, style: const TextStyle(fontSize: 42, fontWeight: FontWeight.w600)),
+                          child: Text(serverState?.alias ?? alias, style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w600)),
                         ),
                         InitialFadeTransition(
                           duration: const Duration(milliseconds: 300),
-                          delay: const Duration(milliseconds: 400),
+                          delay: const Duration(milliseconds: 350),
                           child: Text(
                             serverState == null ? t.general.offline : localIps.map((ip) => '#${ip.visualId}').toSet().join(' '),
                             style: TextStyle(
-                              fontSize: 20,
+                              fontSize: 15,
                               color: Theme.of(context).colorScheme.onSurfaceVariant,
                             ),
                             textAlign: TextAlign.center,
@@ -373,19 +471,20 @@ class _ReceiveTabState extends State<ReceiveTab> with Refena {
                         ),
                         if (autoSync.running)
                           Padding(
-                            padding: const EdgeInsets.only(top: 18),
+                            padding: const EdgeInsets.only(top: 14),
                             child: _AutoPhotoSyncCard(
                               state: autoSync,
                               onApprove: () => unawaited(ref.notifier(autoPhotoSyncProvider).approvePendingClient()),
                               onReject: () => ref.notifier(autoPhotoSyncProvider).rejectPendingClient(),
                               onRequestPermission: () => unawaited(ref.notifier(autoPhotoSyncProvider).requestAndroidPhotoPermission()),
                               onRequestBatteryExemption: () => unawaited(ref.notifier(autoPhotoSyncProvider).requestAndroidBatteryExemption()),
+                              onSelectPhoneToPair: () => unawaited(_showPhoneBindPicker(autoSync.unpairedPhones)),
                               onSyncNow: () => unawaited(ref.notifier(autoPhotoSyncProvider).syncNow()),
                             ),
                           ),
                         if (checkPlatformWithFileSystem())
                           Padding(
-                            padding: const EdgeInsets.only(top: 12),
+                            padding: const EdgeInsets.only(top: 10),
                             child: _SaveFolderCard(
                               destination: destination,
                               organizeByDate: autoSync.organizeByDate,
@@ -399,12 +498,12 @@ class _ReceiveTabState extends State<ReceiveTab> with Refena {
                           child: readyDevices.isEmpty
                               ? const SizedBox.shrink()
                               : Padding(
-                                  padding: const EdgeInsets.only(top: 14),
+                                  padding: const EdgeInsets.only(top: 10),
                                   child: Column(
                                     children: [
                                       for (final device in readyDevices)
                                         Padding(
-                                          padding: const EdgeInsets.only(bottom: 10),
+                                          padding: const EdgeInsets.only(bottom: 8),
                                           child: _IncomingReadyCard(
                                             device: device,
                                             nameOverride: favorites.findDevice(device)?.alias,
@@ -417,89 +516,43 @@ class _ReceiveTabState extends State<ReceiveTab> with Refena {
                                   ),
                                 ),
                         ),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 8),
                       ],
                     ),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Center(
-                      child: FilledButton.tonalIcon(
-                        onPressed: () => unawaited(_onTapManualPull(nearbyDevices, readyDevices)),
-                        icon: const Icon(Icons.download_rounded, size: 18),
-                        label: const Text('从附近设备拉取'),
-                      ),
+                  Center(
+                    child: FilledButton.tonalIcon(
+                      onPressed: () => unawaited(_onTapManualPull(nearbyDevices, readyDevices)),
+                      icon: const Icon(Icons.download_rounded, size: 17),
+                      label: const Text('从附近设备拉取'),
                     ),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 4),
                 ],
               ),
             ),
           ),
         ),
-        _VersionBrandBadge(versionText: versionText),
         _InfoBox(
           serverState: serverState,
           localIps: localIps,
           showAdvanced: _showAdvanced,
-        ),
-        _CornerButtons(
-          showAdvanced: _showAdvanced,
-          showHistoryButton: _showHistoryButton,
-          toggleAdvanced: _toggleAdvanced,
         ),
       ],
     );
   }
 }
 
-class _VersionBrandBadge extends StatelessWidget {
-  final String versionText;
-
-  const _VersionBrandBadge({required this.versionText});
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-
-    return Align(
-      alignment: Alignment.topLeft,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          decoration: BoxDecoration(
-            color: colors.surfaceContainerHigh,
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.6)),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.verified_rounded, size: 15, color: colors.primary),
-              const SizedBox(width: 6),
-              Text(
-                '$versionText · Jeff Modified',
-                style: textTheme.labelMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: colors.onSurface,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _WifiReminderBanner extends StatelessWidget {
   final bool online;
+  final bool connected;
+  final bool isAndroidServer;
   final String? primaryIp;
 
   const _WifiReminderBanner({
     required this.online,
+    required this.connected,
+    required this.isAndroidServer,
     required this.primaryIp,
   });
 
@@ -507,54 +560,82 @@ class _WifiReminderBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final accentColor = online ? colors.primary : colors.error;
-    final bgColor = online ? colors.primaryContainer.withValues(alpha: 0.52) : colors.errorContainer.withValues(alpha: 0.6);
+    final accentColor = !online ? colors.error : (connected ? Colors.green.shade700 : colors.primary);
+    final bgColor = !online ? colors.errorContainer.withValues(alpha: 0.6) : colors.primaryContainer.withValues(alpha: 0.5);
 
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 460),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        decoration: BoxDecoration(
-          color: bgColor,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: accentColor.withValues(alpha: 0.25)),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              online ? Icons.wifi_rounded : Icons.wifi_off_rounded,
-              size: 19,
-              color: accentColor,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                online ? '请确保电脑与手机连接在同一个 Wi-Fi 下' : '未检测到局域网 Wi-Fi，请检查网络连接',
-                style: textTheme.labelLarge?.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: online ? colors.onPrimaryContainer : colors.onErrorContainer,
-                ),
+    final String statusLabel;
+    final Color statusDotColor;
+    final Color statusTextColor;
+    if (!online) {
+      statusLabel = '未连接';
+      statusDotColor = colors.error;
+      statusTextColor = colors.error;
+    } else if (connected) {
+      statusLabel = isAndroidServer ? '已就绪' : '已连接';
+      statusDotColor = Colors.green;
+      statusTextColor = Colors.green.shade800;
+    } else {
+      statusLabel = isAndroidServer ? '待配对' : '未连接';
+      statusDotColor = Colors.orange;
+      statusTextColor = Colors.orange.shade900;
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(color: accentColor.withValues(alpha: 0.25)),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            online ? Icons.wifi_rounded : Icons.wifi_off_rounded,
+            size: 18,
+            color: accentColor,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              online ? '请确保电脑与手机在同一 Wi-Fi 下' : '未检测到局域网 Wi-Fi，请检查网络',
+              style: textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+                color: online ? colors.onPrimaryContainer : colors.onErrorContainer,
               ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
-            if (online && primaryIp != null) ...[
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: colors.surface.withValues(alpha: 0.72),
-                  borderRadius: BorderRadius.circular(8),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: colors.surface.withValues(alpha: 0.85),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: statusDotColor,
+                    shape: BoxShape.circle,
+                  ),
                 ),
-                child: Text(
-                  primaryIp!,
+                const SizedBox(width: 5),
+                Text(
+                  primaryIp != null ? '$primaryIp · $statusLabel' : statusLabel,
                   style: textTheme.labelSmall?.copyWith(
-                    color: colors.onSurfaceVariant,
+                    color: statusTextColor,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-              ),
-            ],
-          ],
-        ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -582,21 +663,21 @@ class _SaveFolderCard extends StatelessWidget {
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 460),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
           color: colors.surfaceContainerHigh,
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(16),
         ),
         child: Row(
           children: [
             Container(
-              width: 38,
-              height: 38,
+              width: 34,
+              height: 34,
               decoration: BoxDecoration(
                 color: colors.primary.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(11),
+                borderRadius: BorderRadius.circular(10),
               ),
-              child: Icon(Icons.folder_rounded, color: colors.primary, size: 21),
+              child: Icon(Icons.folder_rounded, color: colors.primary, size: 19),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -638,19 +719,19 @@ class _SaveFolderCard extends StatelessWidget {
                 ],
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
             TextButton(
               onPressed: onChangeFolder,
               style: TextButton.styleFrom(
                 visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               ),
               child: const Text('更改'),
             ),
             IconButton(
               tooltip: '打开文件夹',
               visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.folder_open_rounded, size: 20),
+              icon: const Icon(Icons.folder_open_rounded, size: 19),
               onPressed: onOpenFolder,
             ),
           ],
@@ -666,6 +747,7 @@ class _AutoPhotoSyncCard extends StatelessWidget {
   final VoidCallback onReject;
   final VoidCallback onRequestPermission;
   final VoidCallback onRequestBatteryExemption;
+  final VoidCallback onSelectPhoneToPair;
   final VoidCallback onSyncNow;
 
   const _AutoPhotoSyncCard({
@@ -674,6 +756,7 @@ class _AutoPhotoSyncCard extends StatelessWidget {
     required this.onReject,
     required this.onRequestPermission,
     required this.onRequestBatteryExemption,
+    required this.onSelectPhoneToPair,
     required this.onSyncNow,
   });
 
@@ -694,10 +777,10 @@ class _AutoPhotoSyncCard extends StatelessWidget {
       return ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 460),
         child: Container(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
             color: colors.primaryContainer.withValues(alpha: 0.78),
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(18),
             border: Border.all(color: colors.primary.withValues(alpha: 0.3)),
           ),
           child: Column(
@@ -705,8 +788,8 @@ class _AutoPhotoSyncCard extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Icon(Icons.photo_library_rounded, color: colors.primary, size: 22),
-                  const SizedBox(width: 10),
+                  Icon(Icons.photo_library_rounded, color: colors.primary, size: 20),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       '允许 ${pending.alias} 自动同步照片和视频？',
@@ -720,7 +803,7 @@ class _AutoPhotoSyncCard extends StatelessWidget {
                 '只需授权一次。之后回到办公室连接同一 Wi-Fi，电脑将自动静默拉取新照片和视频，无需任何操作。',
                 style: textTheme.bodySmall?.copyWith(color: colors.onPrimaryContainer.withValues(alpha: 0.85)),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
@@ -740,15 +823,15 @@ class _AutoPhotoSyncCard extends StatelessWidget {
       return ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 460),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(
             color: colors.surfaceContainerHigh,
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular(16),
           ),
           child: Row(
             children: [
-              Icon(Icons.photo_camera_outlined, color: colors.primary, size: 22),
-              const SizedBox(width: 12),
+              Icon(Icons.photo_camera_outlined, color: colors.primary, size: 20),
+              const SizedBox(width: 10),
               Expanded(
                 child: Text(
                   '授予相册与视频权限即可开启回办公室自动同步',
@@ -763,24 +846,69 @@ class _AutoPhotoSyncCard extends StatelessWidget {
       );
     }
 
+    // Desktop: multiple phones discovered on office LAN before pairing.
+    if (!state.isAndroidServer && state.unpairedPhones.isNotEmpty) {
+      return ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 460),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: colors.primaryContainer.withValues(alpha: 0.65),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: colors.primary.withValues(alpha: 0.28)),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.devices_rounded, color: colors.primary, size: 20),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '发现 ${state.unpairedPhones.length} 台手机，请选择要绑定的设备',
+                      style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                    Text(
+                      '1 对 1 绑定后仅同步您的手机，不会误连同事设备',
+                      style: textTheme.bodySmall?.copyWith(color: colors.onPrimaryContainer.withValues(alpha: 0.85)),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton(
+                onPressed: onSelectPhoneToPair,
+                style: FilledButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                ),
+                child: const Text('选择绑定'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     // Desktop: waiting for one-time tap on phone.
     if (!state.isAndroidServer && state.waitingApprovalPhoneAlias != null) {
       return ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 460),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(
             color: colors.primaryContainer.withValues(alpha: 0.65),
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular(16),
             border: Border.all(color: colors.primary.withValues(alpha: 0.25)),
           ),
           child: Row(
             children: [
-              Icon(Icons.touch_app_rounded, color: colors.primary, size: 22),
-              const SizedBox(width: 12),
+              Icon(Icons.touch_app_rounded, color: colors.primary, size: 20),
+              const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  '请在手机「${state.waitingApprovalPhoneAlias}」上点一次「始终允许」，之后永久全自动同步。',
+                  '请在手机「${state.waitingApprovalPhoneAlias}」上点一次「始终允许」，之后永久 1 对 1 全自动同步。',
                   style: textTheme.bodySmall?.copyWith(color: colors.onPrimaryContainer),
                 ),
               ),
@@ -796,10 +924,10 @@ class _AutoPhotoSyncCard extends StatelessWidget {
       return ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 460),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(
             color: colors.surfaceContainerHigh,
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular(16),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -818,13 +946,13 @@ class _AutoPhotoSyncCard extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 6),
               ClipRRect(
                 borderRadius: BorderRadius.circular(4),
                 child: LinearProgressIndicator(value: progress, minHeight: 5),
               ),
               if (state.currentFileName.isNotEmpty) ...[
-                const SizedBox(height: 6),
+                const SizedBox(height: 4),
                 Text(
                   state.currentFileName,
                   maxLines: 1,
@@ -838,7 +966,7 @@ class _AutoPhotoSyncCard extends StatelessWidget {
       );
     }
 
-    // Calm idle status card on both Android and Desktop.
+    // Idle status card on both Android and Desktop.
     final bool hasOnlinePhone = state.onlinePhoneAliases.isNotEmpty;
     final String title;
     if (state.isAndroidServer) {
@@ -846,7 +974,7 @@ class _AutoPhotoSyncCard extends StatelessWidget {
     } else if (hasOnlinePhone) {
       title = '已连接手机：${state.onlinePhoneAliases.join('、')}';
     } else {
-      title = '自动同步待命中';
+      title = '请打开手机 App 并保持开启状态';
     }
 
     final String subtitle;
@@ -862,28 +990,37 @@ class _AutoPhotoSyncCard extends StatelessWidget {
       }
     } else {
       final modeTag = state.syncVideos ? '照片+视频' : '仅照片';
-      if (state.totalSyncedCount > 0) {
+      if (hasOnlinePhone) {
+        if (state.totalSyncedCount > 0) {
+          final timeText = state.lastSyncedAt != null ? ' · ${_formatTime(state.lastSyncedAt!)}' : '';
+          subtitle = '已自动保存 ${state.totalSyncedCount} 个文件$timeText ($modeTag)';
+        } else {
+          subtitle = '连接正常，有新拍摄的照片或视频将自动同步 ($modeTag)';
+        }
+      } else if (state.totalSyncedCount > 0) {
         final timeText = state.lastSyncedAt != null ? ' · ${_formatTime(state.lastSyncedAt!)}' : '';
         final peerText = state.lastPeerAlias != null ? ' · ${state.lastPeerAlias}' : '';
-        subtitle = '已自动保存 ${state.totalSyncedCount} 个文件$peerText$timeText ($modeTag)';
+        subtitle = '上次已同步 ${state.totalSyncedCount} 个文件$peerText$timeText';
+      } else if (state.boundPhoneAliases.isNotEmpty) {
+        subtitle = '已绑定「${state.boundPhoneAliases.join('、')}」，打开手机端后自动恢复同步';
       } else {
-        subtitle = '手机连入同一 Wi-Fi 后将自动同步$modeTag到下方文件夹';
+        subtitle = '手机端打开 LocalSend 并连入同一 Wi-Fi 后自动同步$modeTag';
       }
     }
 
     final statusDotColor = state.isAndroidServer
-        ? (state.trustedClientCount > 0 ? Colors.green : Colors.amber)
-        : (hasOnlinePhone ? Colors.green : colors.primary);
+        ? (state.trustedClientCount > 0 ? Colors.green : Colors.orange)
+        : (hasOnlinePhone ? Colors.green : Colors.orange);
 
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 460),
       child: Column(
         children: [
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
               color: colors.surfaceContainerHigh,
-              borderRadius: BorderRadius.circular(18),
+              borderRadius: BorderRadius.circular(16),
             ),
             child: Row(
               children: [
@@ -910,7 +1047,7 @@ class _AutoPhotoSyncCard extends StatelessWidget {
                       Text(
                         subtitle,
                         style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-                        maxLines: 2,
+                        maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
                     ],
@@ -920,36 +1057,36 @@ class _AutoPhotoSyncCard extends StatelessWidget {
                   IconButton(
                     tooltip: '立即检查同步',
                     visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.sync_rounded, size: 20),
+                    icon: const Icon(Icons.sync_rounded, size: 19),
                     onPressed: onSyncNow,
                   ),
               ],
             ),
           ),
           if (state.isAndroidServer && !state.batteryOptimizationIgnored) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
                 color: colors.secondaryContainer.withValues(alpha: 0.6),
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(13),
               ),
               child: Row(
                 children: [
-                  Icon(Icons.battery_saver_rounded, size: 19, color: colors.onSecondaryContainer),
-                  const SizedBox(width: 10),
+                  Icon(Icons.battery_saver_rounded, size: 18, color: colors.onSecondaryContainer),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       '建议忽略电池优化，防止锁屏后后台同步被系统暂停',
                       style: textTheme.bodySmall?.copyWith(color: colors.onSecondaryContainer),
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 6),
                   FilledButton.tonal(
                     onPressed: onRequestBatteryExemption,
                     style: FilledButton.styleFrom(
                       visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     ),
                     child: const Text('去设置'),
                   ),
@@ -983,10 +1120,10 @@ class _IncomingReadyCard extends StatelessWidget {
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 460),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
           color: colors.primaryContainer.withValues(alpha: 0.7),
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(16),
           border: Border.all(
             color: colors.primary.withValues(alpha: 0.28),
           ),
@@ -994,15 +1131,15 @@ class _IncomingReadyCard extends StatelessWidget {
         child: Row(
           children: [
             Container(
-              width: 44,
-              height: 44,
+              width: 38,
+              height: 38,
               decoration: BoxDecoration(
                 color: colors.primary.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(12),
               ),
-              child: Icon(device.deviceType.icon, color: colors.primary, size: 24),
+              child: Icon(device.deviceType.icon, color: colors.primary, size: 22),
             ),
-            const SizedBox(width: 14),
+            const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1010,8 +1147,8 @@ class _IncomingReadyCard extends StatelessWidget {
                   Row(
                     children: [
                       Container(
-                        width: 8,
-                        height: 8,
+                        width: 7,
+                        height: 7,
                         decoration: const BoxDecoration(
                           color: Colors.green,
                           shape: BoxShape.circle,
@@ -1036,124 +1173,15 @@ class _IncomingReadyCard extends StatelessWidget {
                 ],
               ),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 8),
             FilledButton(
               onPressed: onReceive,
               style: FilledButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
               child: const Text('立即接收'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Announces the release the app was just updated to, see [whatsNewBannerProvider].
-class _WhatsNewBanner extends StatelessWidget {
-  const _WhatsNewBanner();
-
-  @override
-  Widget build(BuildContext context) {
-    final release = context.watch(whatsNewBannerProvider);
-    if (release == null) {
-      return const SizedBox();
-    }
-
-    void dismiss() => context.ref.notifier(whatsNewBannerProvider).setState((_) => null);
-
-    final colors = Theme.of(context).colorScheme;
-    return Card(
-      margin: const EdgeInsets.only(right: 8),
-      clipBehavior: Clip.antiAlias,
-      shape: const StadiumBorder(),
-      color: colors.secondaryContainerIfDark,
-      child: InkWell(
-        onTap: () async {
-          final ref = context.ref;
-          final showChangelog = await WhatsNewDialog.open(context, release);
-          // Dismissing removes this widget, so the context is no longer usable afterwards.
-          ref.notifier(whatsNewBannerProvider).setState((_) => null);
-          if (showChangelog) {
-            await ref.global.dispatchAsync(NavigateAction.push(const ChangelogPage()));
-          }
-        },
-        child: Padding(
-          padding: const EdgeInsets.only(left: 12),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.auto_awesome, size: 18, color: colors.primary),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  t.whatsNewPage.title(version: release.version),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              IconButton(
-                onPressed: dismiss,
-                tooltip: t.general.close,
-                iconSize: 18,
-                visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.close),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _CornerButtons extends StatelessWidget {
-  final bool showAdvanced;
-  final bool showHistoryButton;
-  final Future<void> Function() toggleAdvanced;
-
-  const _CornerButtons({
-    required this.showAdvanced,
-    required this.showHistoryButton,
-    required this.toggleAdvanced,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Align(
-      alignment: Alignment.topRight,
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.end,
-          children: [
-            // The info box would cover the banner, so it is hidden together with the history button.
-            if (!showAdvanced)
-              Flexible(
-                child: AnimatedOpacity(
-                  opacity: showHistoryButton ? 1 : 0,
-                  duration: const Duration(milliseconds: 200),
-                  child: const _WhatsNewBanner(),
-                ),
-              ),
-            if (!showAdvanced)
-              AnimatedOpacity(
-                opacity: showHistoryButton ? 1 : 0,
-                duration: const Duration(milliseconds: 200),
-                child: CustomIconButton(
-                  onPressed: () async {
-                    await context.push(() => const ReceiveHistoryPage());
-                  },
-                  child: const Icon(Icons.history),
-                ),
-              ),
-            CustomIconButton(
-              key: const ValueKey('info-btn'),
-              onPressed: toggleAdvanced,
-              child: const Icon(Icons.info),
             ),
           ],
         ),
@@ -1182,7 +1210,7 @@ class _InfoBox extends StatelessWidget {
       secondChild: Align(
         alignment: Alignment.topRight,
         child: Padding(
-          padding: const EdgeInsets.all(15),
+          padding: const EdgeInsets.fromLTRB(15, 56, 15, 15),
           child: Card(
             child: Padding(
               padding: const EdgeInsets.all(15),

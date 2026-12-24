@@ -122,7 +122,7 @@ class _HomePageState extends State<HomePage> with Refena {
                       leading: sizingInformation.isDesktop
                           ? Consumer(
                               builder: (context, ref) {
-                                final versionText = ref.watch(versionProvider).maybeWhen(data: (v) => 'v${v.version}', orElse: () => 'v1.19.3');
+                                final versionText = ref.watch(versionProvider).maybeWhen(data: (v) => 'v${v.version}', orElse: () => 'v1.19.4');
                                 return Column(
                                   children: [
                                     const SizedBox(height: 20),

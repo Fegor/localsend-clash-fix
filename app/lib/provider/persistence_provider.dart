@@ -14,6 +14,7 @@ import 'package:localsend_app/provider/window_dimensions_provider.dart';
 import 'package:localsend_app/util/alias_generator.dart';
 import 'package:localsend_app/util/native/autostart_helper.dart';
 import 'package:localsend_app/util/native/context_menu_helper.dart';
+import 'package:localsend_app/util/native/device_info_helper.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/util/security_helper.dart';
 import 'package:localsend_app/util/shared_preferences/shared_preferences_file.dart';
@@ -170,7 +171,17 @@ class PersistenceService {
     }
 
     if (prefs.getString(_aliasKey) == null) {
-      await prefs.setString(_aliasKey, generateRandomAlias());
+      String? defaultAlias;
+      try {
+        defaultAlias = await getDeviceName();
+      } catch (e) {
+        _logger.warning('Could not read device hostname for default alias', e);
+      }
+      final trimmed = defaultAlias?.trim();
+      await prefs.setString(
+        _aliasKey,
+        (trimmed != null && trimmed.isNotEmpty) ? trimmed : generateRandomAlias(),
+      );
     }
 
     if (prefs.getString(_securityContext) == null) {

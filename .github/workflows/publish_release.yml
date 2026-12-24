@@ -12,12 +12,12 @@ on:
         required: true
         type: string
       version:
-        description: "Release version (e.g. 1.19.3)"
-        default: "1.19.3"
+        description: "Release version (e.g. 1.19.4)"
+        default: "1.19.4"
         type: string
       tag:
         description: "Release tag"
-        default: "v1.19.3-jeff-mod"
+        default: "v1.19.4-jeff-mod"
         type: string
 
 permissions:

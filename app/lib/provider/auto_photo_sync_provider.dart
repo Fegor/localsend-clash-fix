@@ -47,6 +47,18 @@ class PendingSyncPairing {
   });
 }
 
+class UnpairedPhoneCandidate {
+  final String fingerprint;
+  final String alias;
+  final String ip;
+
+  const UnpairedPhoneCandidate({
+    required this.fingerprint,
+    required this.alias,
+    required this.ip,
+  });
+}
+
 class AutoPhotoSyncState {
   final bool running;
   final bool isAndroidServer;
@@ -62,6 +74,8 @@ class AutoPhotoSyncState {
   final int lastBatchCount;
   final int trustedClientCount;
   final List<String> onlinePhoneAliases;
+  final List<String> boundPhoneAliases;
+  final List<UnpairedPhoneCandidate> unpairedPhones;
   final String? lastPeerAlias;
   final DateTime? lastSyncedAt;
   final String? waitingApprovalPhoneAlias;
@@ -83,6 +97,8 @@ class AutoPhotoSyncState {
     this.lastBatchCount = 0,
     this.trustedClientCount = 0,
     this.onlinePhoneAliases = const [],
+    this.boundPhoneAliases = const [],
+    this.unpairedPhones = const [],
     this.lastPeerAlias,
     this.lastSyncedAt,
     this.waitingApprovalPhoneAlias,
@@ -105,6 +121,8 @@ class AutoPhotoSyncState {
     int? lastBatchCount,
     int? trustedClientCount,
     List<String>? onlinePhoneAliases,
+    List<String>? boundPhoneAliases,
+    List<UnpairedPhoneCandidate>? unpairedPhones,
     String? lastPeerAlias,
     DateTime? lastSyncedAt,
     String? waitingApprovalPhoneAlias,
@@ -129,6 +147,8 @@ class AutoPhotoSyncState {
       lastBatchCount: lastBatchCount ?? this.lastBatchCount,
       trustedClientCount: trustedClientCount ?? this.trustedClientCount,
       onlinePhoneAliases: onlinePhoneAliases ?? this.onlinePhoneAliases,
+      boundPhoneAliases: boundPhoneAliases ?? this.boundPhoneAliases,
+      unpairedPhones: unpairedPhones ?? this.unpairedPhones,
       lastPeerAlias: lastPeerAlias ?? this.lastPeerAlias,
       lastSyncedAt: lastSyncedAt ?? this.lastSyncedAt,
       waitingApprovalPhoneAlias: clearWaitingApproval ? null : (waitingApprovalPhoneAlias ?? this.waitingApprovalPhoneAlias),
@@ -231,6 +251,7 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
   // Desktop client fields
   String? _clientToken;
   final Map<String, _TrackedPhone> _trackedPhones = {};
+  String? _pairingTargetFingerprint;
   Timer? _pollTimer;
   StreamSubscription? _deviceSub;
   bool _syncInFlight = false;
@@ -453,6 +474,7 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
           response.write(
             jsonEncode({
               'status': 'authorized',
+              'phoneId': ref.read(securityProvider).certificateHash,
               'alias': ref.read(settingsProvider).alias,
               'hasPermission': hasPerm,
             }),
@@ -486,6 +508,7 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
         response.write(
           jsonEncode({
             'status': 'pending_approval',
+            'phoneId': ref.read(securityProvider).certificateHash,
             'alias': ref.read(settingsProvider).alias,
           }),
         );
@@ -638,6 +661,35 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
     await _runDesktopSyncCycle(manual: true);
   }
 
+  /// Explicitly bind to a chosen phone when multiple phones are present on the
+  /// same office Wi-Fi before any phone has been paired.
+  Future<void> selectPhoneToPair(String fingerprint) async {
+    if (kIsWeb || Platform.isAndroid) {
+      return;
+    }
+    _pairingTargetFingerprint = fingerprint;
+    state = state.copyWith(unpairedPhones: const []);
+    await _runDesktopSyncCycle(manual: true);
+  }
+
+  /// Clears existing bound phone(s) so the user can pair a new phone.
+  Future<void> unbindAllPhones() async {
+    if (kIsWeb || Platform.isAndroid) {
+      return;
+    }
+    _trackedPhones.clear();
+    _pairingTargetFingerprint = null;
+    await _saveDesktopLedger();
+    state = state.copyWith(
+      boundPhoneAliases: const [],
+      onlinePhoneAliases: const [],
+      unpairedPhones: const [],
+      clearWaitingApproval: true,
+      clearNotice: true,
+    );
+    await _runDesktopSyncCycle(manual: true);
+  }
+
   Future<String> getDestinationDir() async {
     return ref.read(settingsProvider).destination ?? await getDefaultDestinationDirectory();
   }
@@ -676,6 +728,7 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
           organizeByDate: organizeByDate,
           syncVideos: syncVideos,
           totalSyncedCount: totalCount,
+          boundPhoneAliases: _trackedPhones.values.map((e) => e.alias).toList(),
           lastPeerAlias: lastAlias,
           lastSyncedAt: lastAt != null ? DateTime.fromMillisecondsSinceEpoch(lastAt) : null,
         );
@@ -790,38 +843,89 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
     );
   }
 
-  List<_SyncCandidate> _collectCandidates() {
-    final byFingerprint = <String, _SyncCandidate>{};
-    final nearby = ref.read(nearbyDevicesProvider).devices.values;
-    for (final Device device in nearby) {
-      if (device.ip == null || device.ip!.isEmpty) {
-        continue;
+  ({List<_SyncCandidate> candidates, List<UnpairedPhoneCandidate> multipleUnpaired}) _collectCandidates() {
+    final nearbyByFingerprint = <String, Device>{};
+    for (final Device device in ref.read(nearbyDevicesProvider).devices.values) {
+      if (device.ip != null && device.ip!.isNotEmpty) {
+        nearbyByFingerprint[device.fingerprint] = device;
       }
-      if (device.deviceType != DeviceType.mobile && !_trackedPhones.containsKey(device.fingerprint)) {
-        continue;
+    }
+
+    // Strict 1-to-1 binding: once bound to one or more phones, ONLY sync with
+    // bound phone fingerprints so colleagues' phones on the same office Wi-Fi
+    // are never contacted or prompted.
+    if (_trackedPhones.isNotEmpty) {
+      final boundCandidates = <_SyncCandidate>[];
+      for (final tracked in _trackedPhones.values) {
+        final discovered = nearbyByFingerprint[tracked.fingerprint];
+        final ip = discovered?.ip ?? tracked.lastIp;
+        if (ip.isEmpty) {
+          continue;
+        }
+        final basePort = discovered?.port ?? tracked.basePort;
+        boundCandidates.add(
+          _SyncCandidate(
+            fingerprint: tracked.fingerprint,
+            alias: discovered?.alias ?? tracked.alias,
+            ip: ip,
+            syncPort: basePort + 1,
+            basePort: basePort,
+          ),
+        );
       }
-      byFingerprint[device.fingerprint] = _SyncCandidate(
-        fingerprint: device.fingerprint,
-        alias: device.alias,
-        ip: device.ip!,
-        syncPort: device.port + 1,
-        basePort: device.port,
+      return (candidates: boundCandidates, multipleUnpaired: const []);
+    }
+
+    // Not yet bound: inspect nearby mobile devices.
+    final nearbyPhones = nearbyByFingerprint.values.where((d) => d.deviceType == DeviceType.mobile).toList();
+    if (_pairingTargetFingerprint != null) {
+      final chosen = nearbyByFingerprint[_pairingTargetFingerprint!];
+      if (chosen == null) {
+        return (candidates: const [], multipleUnpaired: const []);
+      }
+      return (
+        candidates: [
+          _SyncCandidate(
+            fingerprint: chosen.fingerprint,
+            alias: chosen.alias,
+            ip: chosen.ip!,
+            syncPort: chosen.port + 1,
+            basePort: chosen.port,
+          ),
+        ],
+        multipleUnpaired: const [],
       );
     }
 
-    for (final tracked in _trackedPhones.values) {
-      if (!byFingerprint.containsKey(tracked.fingerprint) && tracked.lastIp.isNotEmpty) {
-        byFingerprint[tracked.fingerprint] = _SyncCandidate(
-          fingerprint: tracked.fingerprint,
-          alias: tracked.alias,
-          ip: tracked.lastIp,
-          syncPort: tracked.basePort + 1,
-          basePort: tracked.basePort,
-        );
-      }
+    if (nearbyPhones.length > 1) {
+      // Multiple phones on the office LAN: wait for explicit user choice
+      // instead of prompting every colleague's phone.
+      return (
+        candidates: const [],
+        multipleUnpaired: [
+          for (final phone in nearbyPhones)
+            UnpairedPhoneCandidate(
+              fingerprint: phone.fingerprint,
+              alias: phone.alias,
+              ip: phone.ip!,
+            ),
+        ],
+      );
     }
 
-    return byFingerprint.values.toList();
+    return (
+      candidates: [
+        for (final phone in nearbyPhones)
+          _SyncCandidate(
+            fingerprint: phone.fingerprint,
+            alias: phone.alias,
+            ip: phone.ip!,
+            syncPort: phone.port + 1,
+            basePort: phone.port,
+          ),
+      ],
+      multipleUnpaired: const [],
+    );
   }
 
   Future<void> _runDesktopSyncCycle({required bool manual}) async {
@@ -830,20 +934,28 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
     }
     _syncInFlight = true;
     try {
-      var candidates = _collectCandidates();
-      if (candidates.isEmpty && (manual || _idleTicksWithoutReachablePhone >= 2)) {
+      var collected = _collectCandidates();
+      if (collected.candidates.isEmpty && collected.multipleUnpaired.isEmpty && (manual || _idleTicksWithoutReachablePhone >= 2)) {
         _idleTicksWithoutReachablePhone = 0;
         try {
           await ref.global.dispatchAsync(StartSmartScan());
         } catch (_) {}
-        candidates = _collectCandidates();
+        collected = _collectCandidates();
+      }
+
+      if (collected.multipleUnpaired.isNotEmpty) {
+        state = state.copyWith(
+          onlinePhoneAliases: const [],
+          unpairedPhones: collected.multipleUnpaired,
+        );
+        return;
       }
 
       var anyReached = false;
       final onlineAliases = <String>[];
       String? pendingApprovalAlias;
 
-      for (final candidate in candidates) {
+      for (final candidate in collected.candidates) {
         final outcome = await _syncSinglePhone(candidate);
         if (outcome.reached) {
           anyReached = true;
@@ -869,6 +981,8 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
 
       state = state.copyWith(
         onlinePhoneAliases: onlineAliases,
+        boundPhoneAliases: _trackedPhones.values.map((e) => e.alias).toList(),
+        unpairedPhones: const [],
         waitingApprovalPhoneAlias: pendingApprovalAlias,
         clearWaitingApproval: pendingApprovalAlias == null && anyReached,
       );
@@ -913,9 +1027,17 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
       return (reached: false, onlineAlias: null, pendingApprovalAlias: null);
     }
 
+    // Verify cryptographic phone identity to guard against DHCP IP reassignment
+    // on an office Wi-Fi where a colleague's phone might reuse an old IP.
+    final reportedPhoneId = statusJson?['phoneId'] as String?;
+    if (reportedPhoneId != null && reportedPhoneId.isNotEmpty && reportedPhoneId != candidate.fingerprint) {
+      _logger.info('Ignoring IP ${candidate.ip}: phoneId mismatch (expected ${candidate.fingerprint}, got $reportedPhoneId)');
+      return (reached: false, onlineAlias: null, pendingApprovalAlias: null);
+    }
+
     if (statusCode == HttpStatus.accepted) {
       final phoneAlias = (statusJson?['alias'] as String?) ?? candidate.alias;
-      return (reached: true, onlineAlias: phoneAlias, pendingApprovalAlias: phoneAlias);
+      return (reached: true, onlineAlias: null, pendingApprovalAlias: phoneAlias);
     }
 
     if (statusCode != HttpStatus.ok) {
@@ -934,6 +1056,7 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
 
     // Track phone persistently; first-time baseline covers the last 24 hours so
     // today's photos sync immediately without dumping years of old gallery photos.
+    final isNewlyBound = !_trackedPhones.containsKey(candidate.fingerprint);
     final tracked = _trackedPhones.putIfAbsent(
       candidate.fingerprint,
       () => _TrackedPhone(
@@ -948,6 +1071,10 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
     tracked.alias = phoneAlias;
     tracked.lastIp = candidate.ip;
     tracked.basePort = candidate.basePort;
+    _pairingTargetFingerprint = null;
+    if (isNewlyBound) {
+      await _saveDesktopLedger();
+    }
 
     final client = await _createSyncClient(
       https: workingHttps,

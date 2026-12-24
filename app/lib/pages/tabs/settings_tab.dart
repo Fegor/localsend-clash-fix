@@ -13,7 +13,6 @@ import 'package:localsend_app/util/native/macos_channel.dart';
 import 'package:localsend_app/util/native/pick_directory_path.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/widget/dialogs/text_field_with_actions.dart';
-import 'package:localsend_app/widget/local_send_logo.dart';
 import 'package:localsend_app/widget/responsive_list_view.dart';
 import 'package:localsend_app/widget/tv_focus_ring.dart';
 import 'package:refena_flutter/refena_flutter.dart';
@@ -28,15 +27,14 @@ class SettingsTab extends StatelessWidget {
       builder: (context, vm) {
         final ref = context.ref;
         final autoSync = context.watch(autoPhotoSyncProvider);
+        final colors = Theme.of(context).colorScheme;
+        final boundLabel = autoSync.boundPhoneAliases.isNotEmpty
+            ? '仅同步：${autoSync.boundPhoneAliases.join('、')}（不会误连局域网其他手机）'
+            : '首次连接手机并授权后将自动 1 对 1 绑定';
 
         return ResponsiveListView(
-          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 40),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           children: [
-            Padding(
-              padding: const EdgeInsets.only(left: 8),
-              child: Text(t.settingsTab.title, style: Theme.of(context).textTheme.titleLarge, textAlign: TextAlign.center),
-            ),
-            const SizedBox(height: 24),
             if (checkPlatformIsDesktop())
               _SettingsSection(
                 title: '常规与后台',
@@ -44,7 +42,7 @@ class SettingsTab extends StatelessWidget {
                   if (checkPlatformHasTray())
                     _BooleanEntry(
                       label: '关闭窗口时最小化到托盘',
-                      description: '点击右上角关闭按钮后在后台持续同步，右下角托盘可随时打开',
+                      description: '关闭后在后台持续同步，右下角托盘可随时打开',
                       value: vm.settings.minimizeToTray,
                       onChanged: (b) async {
                         await ref.notifier(settingsProvider).setMinimizeToTray(b);
@@ -52,24 +50,16 @@ class SettingsTab extends StatelessWidget {
                     ),
                   _BooleanEntry(
                     label: '开机自动启动',
-                    description: '登录 Windows 后自动运行，回到办公室即可无感同步',
+                    description: '登录 Windows 后自动运行，回到办公室无感同步',
                     value: vm.autoStart,
                     onChanged: (_) => vm.onToggleAutoStart(context),
                   ),
-                  Visibility(
-                    visible: vm.autoStart,
-                    maintainAnimation: true,
-                    maintainState: true,
-                    child: AnimatedOpacity(
-                      opacity: vm.autoStart ? 1.0 : 0.0,
-                      duration: const Duration(milliseconds: 300),
-                      child: _BooleanEntry(
-                        label: '开机启动时最小化到托盘',
-                        value: vm.autoStartLaunchHidden,
-                        onChanged: (_) => vm.onToggleAutoStartLaunchHidden(context),
-                      ),
+                  if (vm.autoStart)
+                    _BooleanEntry(
+                      label: '开机启动时最小化到托盘',
+                      value: vm.autoStartLaunchHidden,
+                      onChanged: (_) => vm.onToggleAutoStartLaunchHidden(context),
                     ),
-                  ),
                 ],
               ),
             _SettingsSection(
@@ -78,27 +68,28 @@ class SettingsTab extends StatelessWidget {
                 if (checkPlatformWithFileSystem())
                   _SettingsEntry(
                     label: '保存到文件夹',
-                    description: '也可直接在首页「接收」界面随时修改或打开',
-                    child: TextButton(
-                      style: TextButton.styleFrom(
-                        backgroundColor: Theme.of(context).inputDecorationTheme.fillColor,
-                        shape: RoundedRectangleBorder(borderRadius: Theme.of(context).inputDecorationTheme.borderRadius),
-                        foregroundColor: Theme.of(context).colorScheme.onSurface,
-                      ),
-                      onPressed: () async {
-                        final directory = await pickDirectoryPath();
-                        if (directory != null) {
-                          if (defaultTargetPlatform == TargetPlatform.macOS) {
-                            await persistDestinationFolderAccess(directory);
+                    description: '也可在首页直接修改或打开',
+                    child: SizedBox(
+                      height: 36,
+                      child: TextButton(
+                        style: TextButton.styleFrom(
+                          backgroundColor: Theme.of(context).inputDecorationTheme.fillColor,
+                          shape: RoundedRectangleBorder(borderRadius: Theme.of(context).inputDecorationTheme.borderRadius),
+                          foregroundColor: colors.onSurface,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                        ),
+                        onPressed: () async {
+                          final directory = await pickDirectoryPath();
+                          if (directory != null) {
+                            if (defaultTargetPlatform == TargetPlatform.macOS) {
+                              await persistDestinationFolderAccess(directory);
+                            }
+                            await ref.notifier(settingsProvider).setDestination(directory);
                           }
-                          await ref.notifier(settingsProvider).setDestination(directory);
-                        }
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 5),
+                        },
                         child: Text(
                           vm.settings.destination ?? t.settingsTab.receive.downloads,
-                          style: Theme.of(context).textTheme.bodyMedium,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w500),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -108,7 +99,7 @@ class SettingsTab extends StatelessWidget {
                 if (checkPlatformIsDesktop()) ...[
                   _BooleanEntry(
                     label: '按日期自动建子文件夹',
-                    description: '自动按拍摄日期归档到 YYYY-MM-DD 子目录（例如 2026-12-24）',
+                    description: '自动归档到 YYYY-MM-DD 子目录（例如 2026-12-25）',
                     value: autoSync.organizeByDate,
                     onChanged: (b) async {
                       await ref.notifier(autoPhotoSyncProvider).setOrganizeByDate(b);
@@ -116,11 +107,21 @@ class SettingsTab extends StatelessWidget {
                   ),
                   _BooleanEntry(
                     label: '同时同步相机视频',
-                    description: '自动同步手机 DCIM 相册中的新视频（MP4 / MOV 等）',
+                    description: '同步手机 DCIM 相册中的新视频（MP4 / MOV 等）',
                     value: autoSync.syncVideos,
                     onChanged: (b) async {
                       await ref.notifier(autoPhotoSyncProvider).setSyncVideos(b);
                     },
+                  ),
+                  _ButtonEntry(
+                    label: '已绑定手机',
+                    description: boundLabel,
+                    buttonLabel: autoSync.boundPhoneAliases.isNotEmpty ? '解绑重配' : '未绑定',
+                    onTap: autoSync.boundPhoneAliases.isNotEmpty
+                        ? () async {
+                            await ref.notifier(autoPhotoSyncProvider).unbindAllPhones();
+                          }
+                        : null,
                   ),
                 ],
                 if (checkPlatform([TargetPlatform.android])) ...[
@@ -146,20 +147,17 @@ class SettingsTab extends StatelessWidget {
             _SettingsSection(
               title: '设备与局域网服务',
               children: [
-                AnimatedCrossFade(
-                  crossFadeState: vm.serverState != null && vm.serverState!.alias != vm.settings.alias
-                      ? CrossFadeState.showSecond
-                      : CrossFadeState.showFirst,
-                  duration: const Duration(milliseconds: 200),
-                  alignment: Alignment.topLeft,
-                  firstChild: Container(),
-                  secondChild: Padding(
-                    padding: const EdgeInsets.only(bottom: 15),
-                    child: Text(t.settingsTab.network.needRestart, style: TextStyle(color: Theme.of(context).colorScheme.warning)),
+                if (vm.serverState != null && vm.serverState!.alias != vm.settings.alias)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      t.settingsTab.network.needRestart,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.warning),
+                    ),
                   ),
-                ),
                 _SettingsEntry(
                   label: t.settingsTab.network.alias,
+                  description: '默认获取本机设备名称，支持修改并持久化保存',
                   child: TextFieldWithActions(
                     name: t.settingsTab.network.alias,
                     controller: vm.aliasController,
@@ -206,70 +204,67 @@ class SettingsTab extends StatelessWidget {
                 ),
                 _SettingsEntry(
                   label: '${t.settingsTab.network.server}${vm.serverState == null ? ' (${t.general.offline})' : ''}',
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).inputDecorationTheme.fillColor,
-                      borderRadius: Theme.of(context).inputDecorationTheme.borderRadius,
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: [
-                        if (vm.serverState == null)
-                          Tooltip(
-                            message: t.general.start,
-                            child: TextButton(
-                              style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onSurface, iconSize: 24),
-                              onPressed: () => vm.onTapStartServer(context),
-                              child: const Icon(Icons.play_arrow),
+                  child: SizedBox(
+                    height: 36,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).inputDecorationTheme.fillColor,
+                        borderRadius: Theme.of(context).inputDecorationTheme.borderRadius,
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        children: [
+                          if (vm.serverState == null)
+                            Tooltip(
+                              message: t.general.start,
+                              child: IconButton(
+                                visualDensity: VisualDensity.compact,
+                                iconSize: 20,
+                                onPressed: () => vm.onTapStartServer(context),
+                                icon: const Icon(Icons.play_arrow),
+                              ),
+                            )
+                          else
+                            Tooltip(
+                              message: t.general.restart,
+                              child: IconButton(
+                                visualDensity: VisualDensity.compact,
+                                iconSize: 20,
+                                onPressed: () => vm.onTapRestartServer(context),
+                                icon: const Icon(Icons.refresh),
+                              ),
                             ),
-                          )
-                        else
                           Tooltip(
-                            message: t.general.restart,
-                            child: TextButton(
-                              style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onSurface, iconSize: 24),
-                              onPressed: () => vm.onTapRestartServer(context),
-                              child: const Icon(Icons.refresh),
+                            message: t.general.stop,
+                            child: IconButton(
+                              visualDensity: VisualDensity.compact,
+                              iconSize: 20,
+                              onPressed: vm.serverState == null ? null : vm.onTapStopServer,
+                              icon: const Icon(Icons.stop),
                             ),
                           ),
-                        Tooltip(
-                          message: t.general.stop,
-                          child: TextButton(
-                            style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onSurface, iconSize: 24),
-                            onPressed: vm.serverState == null ? null : vm.onTapStopServer,
-                            child: const Icon(Icons.stop),
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 24),
-            const LocalSendLogo(withText: true),
             const SizedBox(height: 6),
             ref
                 .watch(versionProvider)
                 .maybeWhen(
                   data: (version) => Text(
-                    'v${version.version} · Jeff Modified',
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                    'LocalSend v${version.version} · Jeff Modified · 局域网免防火墙全自动同步',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
                     textAlign: TextAlign.center,
                   ),
                   orElse: () => Text(
-                    'v1.19.3 · Jeff Modified',
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                    'LocalSend v1.19.4 · Jeff Modified · 局域网免防火墙全自动同步',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
                     textAlign: TextAlign.center,
                   ),
                 ),
-            const SizedBox(height: 4),
-            Text(
-              '基于 LocalSend 定制 · 局域网免防火墙全自动照片/视频同步',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 60),
           ],
         );
       },
@@ -286,27 +281,33 @@ class _SettingsEntry extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 15),
+      padding: const EdgeInsets.only(bottom: 8),
       child: Row(
         children: [
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(label),
+                Text(
+                  label,
+                  style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500),
+                ),
                 if (description != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(
-                      description!,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+                  Text(
+                    description!,
+                    style: textTheme.bodySmall?.copyWith(
+                      fontSize: 11.5,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
               ],
             ),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 12),
           SizedBox(
             width: 150,
             child: child,
@@ -335,33 +336,30 @@ class _BooleanEntry extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final borderRadius = theme.inputDecorationTheme.borderRadius;
-    final toggle = Switch(
-      value: value,
-      onChanged: onChanged,
-      activeTrackColor: theme.colorScheme.primary,
-      activeThumbColor: theme.colorScheme.onPrimary,
-      inactiveThumbColor: theme.colorScheme.outline,
-      inactiveTrackColor: theme.colorScheme.surface,
+    final toggle = Transform.scale(
+      scale: 0.85,
+      child: Switch(
+        value: value,
+        onChanged: onChanged,
+        activeTrackColor: theme.colorScheme.primary,
+        activeThumbColor: theme.colorScheme.onPrimary,
+        inactiveThumbColor: theme.colorScheme.outline,
+        inactiveTrackColor: theme.colorScheme.surface,
+      ),
     );
 
     if (!context.watch(tvProvider)) {
       return _SettingsEntry(
         label: label,
         description: description,
-        child: Stack(
-          children: [
-            Container(
-              width: double.infinity,
-              height: 50,
-              decoration: BoxDecoration(
-                color: theme.inputDecorationTheme.fillColor,
-                borderRadius: borderRadius,
-              ),
-            ),
-            Positioned.fill(
-              child: Center(child: toggle),
-            ),
-          ],
+        child: Container(
+          width: double.infinity,
+          height: 36,
+          decoration: BoxDecoration(
+            color: theme.inputDecorationTheme.fillColor,
+            borderRadius: borderRadius,
+          ),
+          child: Center(child: toggle),
         ),
       );
     }
@@ -375,7 +373,7 @@ class _BooleanEntry extends StatelessWidget {
         child: TvFocusRing(
           shape: RoundedRectangleBorder(borderRadius: borderRadius),
           child: Ink(
-            height: 50,
+            height: 36,
             decoration: BoxDecoration(
               color: theme.inputDecorationTheme.fillColor,
               borderRadius: borderRadius,
@@ -393,7 +391,7 @@ class _ButtonEntry extends StatelessWidget {
   final String label;
   final String buttonLabel;
   final String? description;
-  final void Function() onTap;
+  final void Function()? onTap;
 
   const _ButtonEntry({
     required this.label,
@@ -407,18 +405,19 @@ class _ButtonEntry extends StatelessWidget {
     return _SettingsEntry(
       label: label,
       description: description,
-      child: TextButton(
-        style: TextButton.styleFrom(
-          backgroundColor: Theme.of(context).inputDecorationTheme.fillColor,
-          shape: RoundedRectangleBorder(borderRadius: Theme.of(context).inputDecorationTheme.borderRadius),
-          foregroundColor: Theme.of(context).colorScheme.onSurface,
-        ),
-        onPressed: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 5),
+      child: SizedBox(
+        height: 36,
+        child: TextButton(
+          style: TextButton.styleFrom(
+            backgroundColor: Theme.of(context).inputDecorationTheme.fillColor,
+            shape: RoundedRectangleBorder(borderRadius: Theme.of(context).inputDecorationTheme.borderRadius),
+            foregroundColor: Theme.of(context).colorScheme.onSurface,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+          ),
+          onPressed: onTap,
           child: Text(
             buttonLabel,
-            style: Theme.of(context).textTheme.titleMedium,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w500),
             textAlign: TextAlign.center,
           ),
         ),
@@ -439,15 +438,19 @@ class _SettingsSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 15),
+      padding: const EdgeInsets.only(bottom: 10),
       child: Card(
+        margin: EdgeInsets.zero,
         child: Padding(
-          padding: const EdgeInsets.only(left: 15, right: 15, top: 15),
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(title, style: Theme.of(context).textTheme.titleMedium),
-              const SizedBox(height: 10),
+              Text(
+                title,
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 8),
               ...children,
             ],
           ),

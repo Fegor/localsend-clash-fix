@@ -29,15 +29,18 @@ ThemeData _getLocalSendTheme(ColorMode colorMode, Color customColor, Brightness 
   );
 
   // https://github.com/localsend/localsend/issues/52
+  // Always include a CJK-capable primary/fallback font on Windows so mixed
+  // Chinese/English UI never falls back unevenly to thin SimSun/Yu Gothic.
   final String? fontFamily;
+  final List<String>? fontFamilyFallback;
   if (checkPlatform([TargetPlatform.windows])) {
     fontFamily = switch (LocaleSettings.currentLocale) {
       AppLocale.ja => 'Yu Gothic UI',
       AppLocale.ko => 'Malgun Gothic',
-      AppLocale.zhCn => 'Microsoft YaHei UI',
       AppLocale.zhHk || AppLocale.zhTw => 'Microsoft JhengHei UI',
-      _ => 'Segoe UI Variable Display',
+      _ => 'Microsoft YaHei UI',
     };
+    fontFamilyFallback = const ['Microsoft YaHei UI', 'Segoe UI', 'Microsoft YaHei'];
   } else if (checkPlatform([TargetPlatform.linux])) {
     fontFamily = switch (LocaleSettings.currentLocale) {
       AppLocale.ja => 'Noto Sans CJK JP',
@@ -46,8 +49,10 @@ ThemeData _getLocalSendTheme(ColorMode colorMode, Color customColor, Brightness 
       AppLocale.zhHk || AppLocale.zhTw => 'Noto Sans CJK TC',
       _ => 'Noto Sans',
     };
+    fontFamilyFallback = const ['Noto Sans CJK SC', 'Noto Sans'];
   } else {
     fontFamily = null;
+    fontFamilyFallback = null;
   }
 
   return ThemeData(
@@ -80,6 +85,7 @@ ThemeData _getLocalSendTheme(ColorMode colorMode, Color customColor, Brightness 
       ),
     ),
     fontFamily: fontFamily,
+    fontFamilyFallback: fontFamilyFallback,
   );
 }
 
