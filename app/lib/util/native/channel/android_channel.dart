@@ -173,6 +173,76 @@ Future<void> requestIgnoreBatteryOptimizationAndroid() async {
   }
 }
 
+Future<bool> requestNotificationPermissionAndroid() async {
+  try {
+    return await _methodChannel.invokeMethod<bool>('requestNotificationPermission') ?? true;
+  } catch (e) {
+    _logger.warning('Could not request notification permission', e);
+    return true;
+  }
+}
+
+Future<bool> startNativeAutoSyncServiceAndroid({
+  required int syncPort,
+  required int basePort,
+  required String alias,
+  required String phoneId,
+  required String deviceModel,
+  required String multicastGroup,
+  String? trustedClientsJson,
+}) async {
+  try {
+    final ok = await _methodChannel.invokeMethod<bool>('startNativeAutoSyncService', {
+      'syncPort': syncPort,
+      'basePort': basePort,
+      'alias': alias,
+      'phoneId': phoneId,
+      'deviceModel': deviceModel,
+      'multicastGroup': multicastGroup,
+      'trustedClientsJson': trustedClientsJson,
+    });
+    return ok ?? false;
+  } catch (e) {
+    _logger.warning('Could not start native auto-sync keep-alive service', e);
+    return false;
+  }
+}
+
+Future<Map<String, dynamic>?> getNativeAutoSyncStatusAndroid() async {
+  try {
+    final result = await _methodChannel.invokeMethod<Map>('getNativeAutoSyncStatus');
+    return result?.cast<String, dynamic>();
+  } catch (e) {
+    _logger.warning('Could not read native auto-sync status', e);
+    return null;
+  }
+}
+
+Future<bool> approveNativeSyncClientAndroid() async {
+  try {
+    return await _methodChannel.invokeMethod<bool>('approveNativeSyncClient') ?? false;
+  } catch (e) {
+    _logger.warning('Could not approve native sync client', e);
+    return false;
+  }
+}
+
+Future<void> rejectNativeSyncClientAndroid() async {
+  try {
+    await _methodChannel.invokeMethod<void>('rejectNativeSyncClient');
+  } catch (e) {
+    _logger.warning('Could not reject native sync client', e);
+  }
+}
+
+Future<void> openOemBackgroundSettingsAndroid() async {
+  try {
+    await _methodChannel.invokeMethod<void>('openOemBackgroundSettings');
+  } catch (e) {
+    _logger.warning('Could not open OEM background settings', e);
+  }
+}
+
 @MappableClass()
 class PickDirectoryResult with PickDirectoryResultMappable {
   final String directoryUri;

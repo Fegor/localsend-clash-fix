@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:localsend_app/provider/device_info_provider.dart';
 import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
 import 'package:localsend_app/provider/network/scan_facade.dart';
 import 'package:localsend_app/provider/security_provider.dart';
@@ -13,13 +14,11 @@ import 'package:localsend_app/util/native/directories.dart';
 import 'package:localsend_app/util/native/tray_helper.dart';
 import 'package:localsend_app/util/native/windows_notify_helper.dart';
 import 'package:localsend_isolates/model/device.dart';
-import 'package:localsend_isolates/util/foreground_service.dart';
 import 'package:localsend_isolates/util/network_interfaces.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:uri_content/uri_content.dart';
 
 final _logger = Logger('AutoPhotoSync');
 
@@ -158,26 +157,6 @@ class AutoPhotoSyncState {
   }
 }
 
-class _TrustedClient {
-  final String alias;
-  final String token;
-
-  const _TrustedClient({
-    required this.alias,
-    required this.token,
-  });
-
-  Map<String, dynamic> toJson() => {
-    'alias': alias,
-    'token': token,
-  };
-
-  factory _TrustedClient.fromJson(Map<String, dynamic> json) => _TrustedClient(
-    alias: json['alias'] as String? ?? 'PC',
-    token: json['token'] as String? ?? '',
-  );
-}
-
 class _TrackedPhone {
   final String fingerprint;
   String alias;
@@ -241,12 +220,9 @@ final autoPhotoSyncProvider = NotifierProvider<AutoPhotoSyncNotifier, AutoPhotoS
 ///   outbound LAN connections (bypassing inbound firewalls like CrowdStrike and
 ///   proxy/TUN adapters like Clash Verge) straight into the configured save folder.
 class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
-  // Android server fields
-  HttpServer? _androidServer;
-  final Map<String, _TrustedClient> _trustedClients = {};
-  final Set<String> _deniedClientIds = {};
-  final Map<String, AndroidCameraPhoto> _photoIndex = {};
-  final UriContent _uriContent = UriContent();
+  // Android native keep-alive service UI sync fields
+  Timer? _androidStatusTimer;
+  StreamSubscription? _settingsSub;
 
   // Desktop client fields
   String? _clientToken;
@@ -273,52 +249,20 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
   }
 
   // ---------------------------------------------------------------------------
-  // Android Side: Background Photo Sync Server
+  // Android Side: Pure Native Kotlin Keep-Alive Service (:53318)
   // ---------------------------------------------------------------------------
 
   Future<void> _startAndroidServer() async {
-    await _loadTrustedClients();
+    // Request notification permission first so the persistent keep-alive
+    // notification is visible (required by ColorOS / Android 13+ to avoid freezing).
+    await requestNotificationPermissionAndroid();
 
     var hasPerm = await hasPhotoPermissionAndroid();
     if (!hasPerm) {
       hasPerm = await requestPhotoPermissionAndroid();
     }
 
-    final settings = ref.read(settingsProvider);
-    final syncPort = settings.port + 1;
-    final security = ref.read(securityProvider);
-
-    HttpServer? server;
-    try {
-      final ctx = SecurityContext()
-        ..useCertificateChainBytes(utf8.encode(security.certificate))
-        ..usePrivateKeyBytes(utf8.encode(security.privateKey));
-      server = await HttpServer.bindSecure(
-        InternetAddress.anyIPv4,
-        syncPort,
-        ctx,
-        shared: true,
-      );
-      _logger.info('Android auto photo sync TLS server listening on :$syncPort');
-    } catch (e) {
-      _logger.warning('Failed to bind TLS auto photo sync server, falling back to HTTP', e);
-      try {
-        server = await HttpServer.bind(InternetAddress.anyIPv4, syncPort, shared: true);
-        _logger.info('Android auto photo sync HTTP server listening on :$syncPort');
-      } catch (e2) {
-        _logger.severe('Could not start auto photo sync server on :$syncPort', e2);
-        return;
-      }
-    }
-
-    _androidServer = server;
-    unawaited(_serveAndroidRequests(server));
-
-    ForegroundService.enableKeepAlive(
-      channelName: '自动照片与视频同步',
-      title: 'LocalSend · Jeff Modified',
-      text: '自动同步待命中：回到同一 Wi-Fi 将自动同步新照片与视频',
-    );
+    await _pushConfigToNativeAndroidService(includeLegacyTrusted: true);
 
     final batteryIgnored = await isBatteryOptimizationIgnoredAndroid();
 
@@ -327,8 +271,90 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
       isAndroidServer: true,
       hasPhotoPermission: hasPerm,
       batteryOptimizationIgnored: batteryIgnored,
-      trustedClientCount: _trustedClients.length,
-      lastPeerAlias: _trustedClients.values.isNotEmpty ? _trustedClients.values.first.alias : null,
+    );
+
+    await _pollNativeAndroidStatus();
+
+    _androidStatusTimer?.cancel();
+    _androidStatusTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      unawaited(_pollNativeAndroidStatus());
+    });
+
+    await _settingsSub?.cancel();
+    _settingsSub = ref.stream(settingsProvider).listen((event) {
+      if (event.prev.alias != event.next.alias || event.prev.port != event.next.port || event.prev.multicastGroup != event.next.multicastGroup) {
+        unawaited(_pushConfigToNativeAndroidService(includeLegacyTrusted: false));
+      }
+    });
+  }
+
+  Future<void> _pushConfigToNativeAndroidService({required bool includeLegacyTrusted}) async {
+    final settings = ref.read(settingsProvider);
+    final security = ref.read(securityProvider);
+    final deviceInfo = ref.read(deviceInfoProvider);
+
+    String? legacyTrustedJson;
+    if (includeLegacyTrusted) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        legacyTrustedJson = prefs.getString(_prefTrustedClientsKey);
+      } catch (_) {}
+    }
+
+    await startNativeAutoSyncServiceAndroid(
+      syncPort: settings.port + 1,
+      basePort: settings.port,
+      alias: settings.alias,
+      phoneId: security.certificateHash,
+      deviceModel: deviceInfo.deviceModel ?? 'Android',
+      multicastGroup: settings.multicastGroup,
+      trustedClientsJson: legacyTrustedJson,
+    );
+  }
+
+  Future<void> _pollNativeAndroidStatus() async {
+    if (kIsWeb || !Platform.isAndroid) {
+      return;
+    }
+    final snapshot = await getNativeAutoSyncStatusAndroid();
+    if (snapshot == null) {
+      return;
+    }
+
+    final rawPending = snapshot['pendingPairing'];
+    PendingSyncPairing? pending;
+    if (rawPending is Map) {
+      final pMap = rawPending.cast<String, dynamic>();
+      final cid = pMap['clientId'] as String?;
+      final token = pMap['token'] as String?;
+      if (cid != null && token != null) {
+        pending = PendingSyncPairing(
+          clientId: cid,
+          alias: (pMap['alias'] as String?) ?? 'Windows PC',
+          token: token,
+          remoteIp: (pMap['remoteIp'] as String?) ?? '',
+        );
+      }
+    }
+
+    final syncedCount = (snapshot['totalSyncedCount'] as num?)?.toInt() ?? state.totalSyncedCount;
+    final trustedCount = (snapshot['trustedClientCount'] as num?)?.toInt() ?? state.trustedClientCount;
+    final hasPerm = snapshot['hasPhotoPermission'] == true;
+    final peerAlias = snapshot['lastPeerAlias'] as String?;
+    final lastAtMs = (snapshot['lastSyncedAtMillis'] as num?)?.toInt() ?? 0;
+    final lastFile = (snapshot['lastFileName'] as String?) ?? state.currentFileName;
+
+    state = state.copyWith(
+      running: true,
+      isAndroidServer: true,
+      hasPhotoPermission: hasPerm,
+      trustedClientCount: trustedCount,
+      totalSyncedCount: syncedCount,
+      lastPeerAlias: peerAlias ?? state.lastPeerAlias,
+      lastSyncedAt: lastAtMs > 0 ? DateTime.fromMillisecondsSinceEpoch(lastAtMs) : state.lastSyncedAt,
+      currentFileName: lastFile,
+      pendingPairing: pending,
+      clearPendingPairing: pending == null,
     );
   }
 
@@ -338,6 +364,9 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
     }
     final ignored = await isBatteryOptimizationIgnoredAndroid();
     state = state.copyWith(batteryOptimizationIgnored: ignored);
+    // Also ensure the native service is alive whenever returning to the app.
+    await _pushConfigToNativeAndroidService(includeLegacyTrusted: false);
+    await _pollNativeAndroidStatus();
   }
 
   Future<void> requestAndroidBatteryExemption() async {
@@ -347,6 +376,13 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
     await requestIgnoreBatteryOptimizationAndroid();
     await Future<void>.delayed(const Duration(milliseconds: 800));
     await refreshAndroidBatteryStatus();
+  }
+
+  Future<void> openOemBackgroundSettings() async {
+    if (kIsWeb || !Platform.isAndroid) {
+      return;
+    }
+    await openOemBackgroundSettingsAndroid();
   }
 
   Future<void> setOrganizeByDate(bool enabled) async {
@@ -374,12 +410,7 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
     if (pending == null) {
       return;
     }
-    _deniedClientIds.remove(pending.clientId);
-    _trustedClients[pending.clientId] = _TrustedClient(
-      alias: pending.alias,
-      token: pending.token,
-    );
-    await _saveTrustedClients();
+    await approveNativeSyncClientAndroid();
 
     var hasPerm = await hasPhotoPermissionAndroid();
     if (!hasPerm) {
@@ -388,11 +419,11 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
 
     state = state.copyWith(
       hasPhotoPermission: hasPerm,
-      trustedClientCount: _trustedClients.length,
       lastPeerAlias: pending.alias,
       clearPendingPairing: true,
       clearNotice: true,
     );
+    await _pollNativeAndroidStatus();
   }
 
   void rejectPendingClient() {
@@ -400,221 +431,8 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
     if (pending == null) {
       return;
     }
-    _deniedClientIds.add(pending.clientId);
+    unawaited(rejectNativeSyncClientAndroid());
     state = state.copyWith(clearPendingPairing: true);
-  }
-
-  Future<void> _loadTrustedClients() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_prefTrustedClientsKey);
-      if (raw == null || raw.isEmpty) {
-        return;
-      }
-      final map = jsonDecode(raw) as Map<String, dynamic>;
-      _trustedClients.clear();
-      for (final entry in map.entries) {
-        _trustedClients[entry.key] = _TrustedClient.fromJson((entry.value as Map).cast<String, dynamic>());
-      }
-    } catch (e) {
-      _logger.warning('Failed to load trusted auto-sync clients', e);
-    }
-  }
-
-  Future<void> _saveTrustedClients() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final encoded = jsonEncode({
-        for (final entry in _trustedClients.entries) entry.key: entry.value.toJson(),
-      });
-      await prefs.setString(_prefTrustedClientsKey, encoded);
-    } catch (e) {
-      _logger.warning('Failed to save trusted auto-sync clients', e);
-    }
-  }
-
-  bool _isAuthorized(String? clientId, String? token) {
-    if (clientId == null || token == null || clientId.isEmpty || token.isEmpty) {
-      return false;
-    }
-    final trusted = _trustedClients[clientId];
-    return trusted != null && trusted.token == token;
-  }
-
-  Future<void> _serveAndroidRequests(HttpServer server) async {
-    await for (final request in server) {
-      unawaited(_handleAndroidRequest(request));
-    }
-  }
-
-  Future<void> _handleAndroidRequest(HttpRequest request) async {
-    final response = request.response;
-    try {
-      final path = request.uri.path;
-      final clientId = request.headers.value(_headerClientId);
-      final rawAlias = request.headers.value(_headerClientAlias);
-      final clientAlias = rawAlias != null ? Uri.decodeComponent(rawAlias) : 'Windows PC';
-      final token = request.headers.value(_headerSyncToken);
-
-      if (path == '/api/auto-sync/status') {
-        if (clientId == null || token == null || clientId.isEmpty || token.isEmpty) {
-          response.statusCode = HttpStatus.badRequest;
-          response.write('Missing sync headers');
-          await response.close();
-          return;
-        }
-
-        if (_isAuthorized(clientId, token)) {
-          final hasPerm = await hasPhotoPermissionAndroid();
-          if (hasPerm != state.hasPhotoPermission) {
-            state = state.copyWith(hasPhotoPermission: hasPerm);
-          }
-          response.statusCode = HttpStatus.ok;
-          response.headers.contentType = ContentType.json;
-          response.write(
-            jsonEncode({
-              'status': 'authorized',
-              'phoneId': ref.read(securityProvider).certificateHash,
-              'alias': ref.read(settingsProvider).alias,
-              'hasPermission': hasPerm,
-            }),
-          );
-          await response.close();
-          return;
-        }
-
-        if (_deniedClientIds.contains(clientId)) {
-          response.statusCode = HttpStatus.forbidden;
-          response.headers.contentType = ContentType.json;
-          response.write(jsonEncode({'status': 'denied'}));
-          await response.close();
-          return;
-        }
-
-        final remoteIp = request.connectionInfo?.remoteAddress.address ?? '';
-        if (state.pendingPairing?.clientId != clientId) {
-          state = state.copyWith(
-            pendingPairing: PendingSyncPairing(
-              clientId: clientId,
-              alias: clientAlias,
-              token: token,
-              remoteIp: remoteIp,
-            ),
-          );
-        }
-
-        response.statusCode = HttpStatus.accepted;
-        response.headers.contentType = ContentType.json;
-        response.write(
-          jsonEncode({
-            'status': 'pending_approval',
-            'phoneId': ref.read(securityProvider).certificateHash,
-            'alias': ref.read(settingsProvider).alias,
-          }),
-        );
-        await response.close();
-        return;
-      }
-
-      if (!_isAuthorized(clientId, token)) {
-        response.statusCode = HttpStatus.forbidden;
-        response.write('Unauthorized');
-        await response.close();
-        return;
-      }
-
-      if (path == '/api/auto-sync/photos') {
-        final sinceMillis = int.tryParse(request.uri.queryParameters['since'] ?? '') ?? 0;
-        final includeVideos = request.uri.queryParameters['videos'] != '0';
-        final photos = await listCameraPhotosAndroid(
-          sinceMillis: sinceMillis,
-          includeVideos: includeVideos,
-        );
-        for (final photo in photos) {
-          _photoIndex[photo.id] = photo;
-        }
-        // Cap index cache size cleanly.
-        if (_photoIndex.length > 2000) {
-          final keysToRemove = _photoIndex.keys.take(_photoIndex.length - 1500).toList();
-          for (final key in keysToRemove) {
-            _photoIndex.remove(key);
-          }
-        }
-        response.statusCode = HttpStatus.ok;
-        response.headers.contentType = ContentType.json;
-        response.write(
-          jsonEncode({
-            'photos': [
-              for (final photo in photos)
-                {
-                  'id': photo.id,
-                  'fileName': photo.fileName,
-                  'size': photo.size,
-                  'modifiedMillis': photo.modifiedMillis,
-                  'isVideo': photo.isVideo,
-                },
-            ],
-          }),
-        );
-        await response.close();
-        return;
-      }
-
-      if (path == '/api/auto-sync/file') {
-        final id = request.uri.queryParameters['id'];
-        final photo = id != null ? _photoIndex[id] : null;
-        if (photo == null) {
-          response.statusCode = HttpStatus.notFound;
-          response.write('Photo not found');
-          await response.close();
-          return;
-        }
-
-        response.statusCode = HttpStatus.ok;
-        response.headers.contentType = ContentType.binary;
-
-        var servedFromFile = false;
-        final filePath = photo.path;
-        if (filePath != null && filePath.isNotEmpty) {
-          final file = File(filePath);
-          if (file.existsSync()) {
-            try {
-              final length = await file.length();
-              response.headers.contentLength = length;
-              await response.addStream(file.openRead());
-              servedFromFile = true;
-            } catch (_) {
-              // Fall back to ContentResolver URI below.
-            }
-          }
-        }
-
-        if (!servedFromFile) {
-          final bytes = await _uriContent.from(Uri.parse(photo.uri));
-          response.headers.contentLength = bytes.length;
-          response.add(bytes);
-        }
-
-        await response.close();
-
-        state = state.copyWith(
-          totalSyncedCount: state.totalSyncedCount + 1,
-          lastPeerAlias: clientAlias,
-          lastSyncedAt: DateTime.now(),
-          currentFileName: photo.fileName,
-        );
-        return;
-      }
-
-      response.statusCode = HttpStatus.notFound;
-      await response.close();
-    } catch (e) {
-      _logger.warning('Error handling auto photo sync request', e);
-      try {
-        response.statusCode = HttpStatus.internalServerError;
-        await response.close();
-      } catch (_) {}
-    }
   }
 
   // ---------------------------------------------------------------------------
@@ -997,7 +815,7 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
     Map<String, dynamic>? statusJson;
     int? statusCode;
 
-    for (final https in [true, false]) {
+    for (final https in [false, true]) {
       final client = await _createSyncClient(https: https, host: candidate.ip, timeout: const Duration(seconds: 3));
       try {
         final uri = _buildSyncUri(
@@ -1279,11 +1097,13 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
   }
 
   Future<void> stop() async {
+    _androidStatusTimer?.cancel();
+    _androidStatusTimer = null;
+    await _settingsSub?.cancel();
+    _settingsSub = null;
     _pollTimer?.cancel();
     _pollTimer = null;
     await _deviceSub?.cancel();
     _deviceSub = null;
-    await _androidServer?.close(force: true);
-    _androidServer = null;
   }
 }

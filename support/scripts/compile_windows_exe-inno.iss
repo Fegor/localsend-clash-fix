@@ -12,7 +12,7 @@
 #endif
 
 #define MyAppName "LocalSend"
-#define MyAppVersion "1.19.4"
+#define MyAppVersion "1.19.5"
 #define MyAppPublisher "Tien Nam Do"
 #define MyAppURL "https://localsend.org"
 #define MyAppExeName "LocalSend.exe"

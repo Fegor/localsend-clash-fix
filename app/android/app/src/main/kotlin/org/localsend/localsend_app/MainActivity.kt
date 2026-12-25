@@ -3,12 +3,12 @@ package org.localsend.localsend_app
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ComponentName
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.database.Cursor
 import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.net.Network
@@ -21,7 +21,6 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.PowerManager
 import android.provider.DocumentsContract
-import android.provider.MediaStore
 import android.provider.Settings
 import android.webkit.MimeTypeMap
 import io.flutter.embedding.android.FlutterActivity
@@ -43,6 +42,7 @@ private const val REQUEST_CODE_PICK_DIRECTORY_PATH = 2
 private const val REQUEST_CODE_PICK_FILE = 3
 private const val REQUEST_CODE_LOCAL_NETWORK = 4
 private const val REQUEST_CODE_PHOTO_PERMISSION = 5
+private const val REQUEST_CODE_NOTIFICATION_PERMISSION = 6
 
 // Not available as a constant in compileSdk 36.
 private const val PERMISSION_ACCESS_LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
@@ -52,6 +52,7 @@ class MainActivity : FlutterActivity() {
     private var pendingResult: MethodChannel.Result? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
     private var pendingPhotoPermissionResult: MethodChannel.Result? = null
+    private var pendingNotificationPermissionResult: MethodChannel.Result? = null
     private var multicastLock: WifiManager.MulticastLock? = null
     private var lanNetworkCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile
@@ -168,9 +169,11 @@ class MainActivity : FlutterActivity() {
         lanNetworkCallback = null
         wifiNetwork = null
         ethernetNetwork = null
-        try {
-            cm.bindProcessToNetwork(null)
-        } catch (_: Exception) {
+        if (!AutoSyncKeepAliveService.isRunning) {
+            try {
+                cm.bindProcessToNetwork(null)
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -337,6 +340,60 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
 
+                "requestNotificationPermission" -> {
+                    if (hasNotificationPermission()) {
+                        result.success(true)
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        pendingNotificationPermissionResult = result
+                        requestPermissions(
+                            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                            REQUEST_CODE_NOTIFICATION_PERMISSION,
+                        )
+                    } else {
+                        result.success(true)
+                    }
+                }
+
+                "startNativeAutoSyncService" -> {
+                    val syncPort = (call.argument<Number>("syncPort")?.toInt()) ?: 53318
+                    val basePort = (call.argument<Number>("basePort")?.toInt()) ?: 53317
+                    val alias = call.argument<String>("alias") ?: (Build.MODEL ?: "Android")
+                    val phoneId = call.argument<String>("phoneId") ?: ""
+                    val deviceModel = call.argument<String>("deviceModel") ?: (Build.BRAND ?: "Android")
+                    val multicastGroup = call.argument<String>("multicastGroup") ?: "224.0.0.167"
+                    val trustedClientsJson = call.argument<String>("trustedClientsJson")
+                    AutoSyncKeepAliveService.saveConfig(
+                        context = applicationContext,
+                        syncPort = syncPort,
+                        basePort = basePort,
+                        alias = alias,
+                        phoneId = phoneId,
+                        deviceModel = deviceModel,
+                        multicastGroup = multicastGroup,
+                        trustedClientsJson = trustedClientsJson,
+                    )
+                    AutoSyncKeepAliveService.startServiceCompat(applicationContext)
+                    result.success(true)
+                }
+
+                "getNativeAutoSyncStatus" -> {
+                    result.success(AutoSyncKeepAliveService.getStatusSnapshot(applicationContext))
+                }
+
+                "approveNativeSyncClient" -> {
+                    result.success(AutoSyncKeepAliveService.approvePendingClient(applicationContext))
+                }
+
+                "rejectNativeSyncClient" -> {
+                    AutoSyncKeepAliveService.rejectPendingClient(applicationContext)
+                    result.success(null)
+                }
+
+                "openOemBackgroundSettings" -> {
+                    openOemBackgroundSettings()
+                    result.success(null)
+                }
+
                 else -> result.notImplemented()
             }
         }
@@ -350,19 +407,13 @@ class MainActivity : FlutterActivity() {
         return checkSelfPermission(PERMISSION_ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
     }
 
-    private fun hasPhotoPermission(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
-        } else {
-            checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
-        }
-    }
+    private fun hasPhotoPermission(): Boolean = DcimMediaHelper.hasPhotoPermission(this)
 
-    private fun hasVideoPermission(): Boolean {
+    private fun hasNotificationPermission(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         } else {
-            checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+            true
         }
     }
 
@@ -386,117 +437,39 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    @Suppress("DEPRECATION")
-    private fun queryDcimMedia(
-        uri: Uri,
-        idPrefix: String,
-        isVideo: Boolean,
-        sinceMillis: Long,
-        out: MutableList<Map<String, Any?>>,
-    ) {
-        val hasRelativePath = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-        val projection = mutableListOf(
-            MediaStore.MediaColumns._ID,
-            MediaStore.MediaColumns.DISPLAY_NAME,
-            MediaStore.MediaColumns.SIZE,
-            MediaStore.MediaColumns.DATE_MODIFIED,
-            MediaStore.MediaColumns.DATE_TAKEN,
-            MediaStore.MediaColumns.DATA,
+    /// Opens the OEM-specific background / auto-start / battery management page on
+    /// ColorOS (OPPO / OnePlus / Realme), falling back cleanly to the app's
+    /// system details screen where "耗电管理 -> 允许完全后台行为 & 允许自启动" lives.
+    private fun openOemBackgroundSettings() {
+        val oemIntents = listOf(
+            // ColorOS 12–15 / Oplus battery & background management
+            Intent().setComponent(ComponentName("com.oplus.battery", "com.oplus.powermanager.fuelgaue.PowerUsageModelActivity")),
+            Intent().setComponent(ComponentName("com.coloros.safecenter", "com.coloros.safecenter.startupapp.StartupAppListActivity")),
+            Intent().setComponent(ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity")),
+            Intent().setComponent(ComponentName("com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity")),
         )
-        if (hasRelativePath) {
-            projection.add(MediaStore.MediaColumns.RELATIVE_PATH)
-        }
-
-        val selectionParts = mutableListOf<String>()
-        selectionParts.add("${MediaStore.MediaColumns.SIZE} > 0")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            selectionParts.add("${MediaStore.MediaColumns.IS_PENDING} = 0")
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            selectionParts.add("${MediaStore.MediaColumns.IS_TRASHED} = 0")
-        }
-
-        val selection = selectionParts.joinToString(" AND ")
-        val sortOrder = "${MediaStore.MediaColumns.DATE_MODIFIED} DESC"
-
-        var cursor: Cursor? = null
-        try {
-            cursor = contentResolver.query(
-                uri,
-                projection.toTypedArray(),
-                selection,
-                null,
-                sortOrder,
-            )
-            if (cursor != null) {
-                val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
-                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
-                val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
-                val modCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
-                val takenCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_TAKEN)
-                val dataCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
-                val relCol = if (hasRelativePath) cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH) else -1
-
-                while (cursor.moveToNext() && out.size < 500) {
-                    val id = cursor.getLong(idCol)
-                    val name = cursor.getString(nameCol) ?: continue
-                    val size = cursor.getLong(sizeCol)
-                    val modSec = cursor.getLong(modCol)
-                    val takenMs = if (takenCol >= 0) cursor.getLong(takenCol) else 0L
-                    val timestampMs = maxOf(takenMs, modSec * 1000L)
-                    if (timestampMs < sinceMillis) {
-                        continue
-                    }
-
-                    val dataPath = if (dataCol >= 0) cursor.getString(dataCol) else null
-                    val relPath = if (relCol >= 0) cursor.getString(relCol) else null
-                    val pathCheck = (relPath ?: dataPath ?: "").lowercase(Locale.ROOT)
-                    if (!pathCheck.contains("dcim")) {
-                        continue
-                    }
-
-                    val contentUri = ContentUris.withAppendedId(uri, id).toString()
-                    out.add(
-                        mapOf(
-                            "id" to "$idPrefix$id",
-                            "fileName" to name,
-                            "size" to size,
-                            "modifiedMillis" to timestampMs,
-                            "uri" to contentUri,
-                            "path" to dataPath,
-                            "isVideo" to isVideo,
-                        )
-                    )
+        for (candidate in oemIntents) {
+            try {
+                candidate.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (packageManager.resolveActivity(candidate, PackageManager.MATCH_DEFAULT_ONLY) != null) {
+                    startActivity(candidate)
+                    return
                 }
+            } catch (_: Exception) {
             }
+        }
+        try {
+            val detailsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:$packageName")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(detailsIntent)
         } catch (_: Exception) {
-        } finally {
-            cursor?.close()
         }
     }
 
     private fun listCameraPhotos(sinceMillis: Long, includeVideos: Boolean): List<Map<String, Any?>> {
-        val items = mutableListOf<Map<String, Any?>>()
-        if (hasPhotoPermission()) {
-            queryDcimMedia(
-                uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                idPrefix = "img_",
-                isVideo = false,
-                sinceMillis = sinceMillis,
-                out = items,
-            )
-        }
-        if (includeVideos && hasVideoPermission()) {
-            queryDcimMedia(
-                uri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                idPrefix = "vid_",
-                isVideo = true,
-                sinceMillis = sinceMillis,
-                out = items,
-            )
-        }
-        items.sortBy { (it["modifiedMillis"] as? Long) ?: 0L }
-        return if (items.size > 500) items.takeLast(500) else items
+        return DcimMediaHelper.listCameraMedia(this, sinceMillis, includeVideos).map { it.toMap() }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -507,6 +480,9 @@ class MainActivity : FlutterActivity() {
         } else if (requestCode == REQUEST_CODE_PHOTO_PERMISSION) {
             pendingPhotoPermissionResult?.success(grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED)
             pendingPhotoPermissionResult = null
+        } else if (requestCode == REQUEST_CODE_NOTIFICATION_PERMISSION) {
+            pendingNotificationPermissionResult?.success(grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED)
+            pendingNotificationPermissionResult = null
         }
     }
 

@@ -478,6 +478,7 @@ class _ReceiveTabState extends State<ReceiveTab> with Refena {
                               onReject: () => ref.notifier(autoPhotoSyncProvider).rejectPendingClient(),
                               onRequestPermission: () => unawaited(ref.notifier(autoPhotoSyncProvider).requestAndroidPhotoPermission()),
                               onRequestBatteryExemption: () => unawaited(ref.notifier(autoPhotoSyncProvider).requestAndroidBatteryExemption()),
+                              onOpenOemBackgroundSettings: () => unawaited(ref.notifier(autoPhotoSyncProvider).openOemBackgroundSettings()),
                               onSelectPhoneToPair: () => unawaited(_showPhoneBindPicker(autoSync.unpairedPhones)),
                               onSyncNow: () => unawaited(ref.notifier(autoPhotoSyncProvider).syncNow()),
                             ),
@@ -747,6 +748,7 @@ class _AutoPhotoSyncCard extends StatelessWidget {
   final VoidCallback onReject;
   final VoidCallback onRequestPermission;
   final VoidCallback onRequestBatteryExemption;
+  final VoidCallback onOpenOemBackgroundSettings;
   final VoidCallback onSelectPhoneToPair;
   final VoidCallback onSyncNow;
 
@@ -756,6 +758,7 @@ class _AutoPhotoSyncCard extends StatelessWidget {
     required this.onReject,
     required this.onRequestPermission,
     required this.onRequestBatteryExemption,
+    required this.onOpenOemBackgroundSettings,
     required this.onSelectPhoneToPair,
     required this.onSyncNow,
   });
@@ -1063,7 +1066,7 @@ class _AutoPhotoSyncCard extends StatelessWidget {
               ],
             ),
           ),
-          if (state.isAndroidServer && !state.batteryOptimizationIgnored) ...[
+          if (state.isAndroidServer) ...[
             const SizedBox(height: 8),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -1073,22 +1076,24 @@ class _AutoPhotoSyncCard extends StatelessWidget {
               ),
               child: Row(
                 children: [
-                  Icon(Icons.battery_saver_rounded, size: 18, color: colors.onSecondaryContainer),
+                  Icon(Icons.shield_rounded, size: 18, color: colors.onSecondaryContainer),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      '建议忽略电池优化，防止锁屏后后台同步被系统暂停',
+                      state.batteryOptimizationIgnored
+                          ? '锁屏保活：请在系统耗电管理开启「允许完全后台行为、允许自启动」并在多任务上锁'
+                          : '防锁屏断开：先关闭电池优化，再开启「允许完全后台行为」并多任务上锁',
                       style: textTheme.bodySmall?.copyWith(color: colors.onSecondaryContainer),
                     ),
                   ),
                   const SizedBox(width: 6),
                   FilledButton.tonal(
-                    onPressed: onRequestBatteryExemption,
+                    onPressed: state.batteryOptimizationIgnored ? onOpenOemBackgroundSettings : onRequestBatteryExemption,
                     style: FilledButton.styleFrom(
                       visualDensity: VisualDensity.compact,
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     ),
-                    child: const Text('去设置'),
+                    child: Text(state.batteryOptimizationIgnored ? '后台设置' : '去设置'),
                   ),
                 ],
               ),

@@ -126,11 +126,19 @@ class SettingsTab extends StatelessWidget {
                 ],
                 if (checkPlatform([TargetPlatform.android])) ...[
                   _ButtonEntry(
-                    label: '后台保活（忽略电池优化）',
-                    description: autoSync.batteryOptimizationIgnored ? '已开启：锁屏后仍可稳定响应电脑自动同步' : '建议开启：防止息屏后系统暂停后台同步服务',
+                    label: '忽略电池优化',
+                    description: autoSync.batteryOptimizationIgnored ? '已允许：不限制基础电池优化' : '建议允许：避免锁屏后系统休眠网络',
                     buttonLabel: autoSync.batteryOptimizationIgnored ? '已允许' : '去设置',
                     onTap: () async {
                       await ref.notifier(autoPhotoSyncProvider).requestAndroidBatteryExemption();
+                    },
+                  ),
+                  _ButtonEntry(
+                    label: '系统后台保活设置（防锁屏断开）',
+                    description: 'OPPO / ColorOS 请开启「允许完全后台行为」与「允许自启动」',
+                    buttonLabel: '打开设置',
+                    onTap: () async {
+                      await ref.notifier(autoPhotoSyncProvider).openOemBackgroundSettings();
                     },
                   ),
                 ],
@@ -260,7 +268,7 @@ class SettingsTab extends StatelessWidget {
                     textAlign: TextAlign.center,
                   ),
                   orElse: () => Text(
-                    'LocalSend v1.19.4 · Jeff Modified · 局域网免防火墙全自动同步',
+                    'LocalSend v1.19.5 · Jeff Modified · 局域网免防火墙全自动同步',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
                     textAlign: TextAlign.center,
                   ),
