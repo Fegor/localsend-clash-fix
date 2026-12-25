@@ -1,10 +1,100 @@
 package org.localsend.localsend_app
 
+import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import java.util.Locale
+
+/// Opens a local folder path (e.g. `/storage/emulated/0/Download`) or SAF tree URI
+/// directly in the Android / ColorOS file manager.
+fun openFolderNative(context: Context, pathOrUri: String): Boolean {
+    val candidates = mutableListOf<Intent>()
+
+    if (pathOrUri.startsWith("content://")) {
+        val uri = Uri.parse(pathOrUri)
+        if (DocumentsContract.isTreeUri(uri)) {
+            val treeDocId = try {
+                DocumentsContract.getTreeDocumentId(uri)
+            } catch (_: Exception) {
+                null
+            }
+            if (!treeDocId.isNullOrEmpty()) {
+                val docUri = DocumentsContract.buildDocumentUriUsingTree(uri, treeDocId)
+                candidates.add(
+                    Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(docUri, DocumentsContract.Document.MIME_TYPE_DIR)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+                val extDocUri = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", treeDocId)
+                candidates.add(
+                    Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(extDocUri, DocumentsContract.Document.MIME_TYPE_DIR)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+            }
+        }
+        candidates.add(
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
+    } else {
+        val cleaned = pathOrUri.trimEnd('/')
+        val prefix = "/storage/emulated/0"
+        val relPath = when {
+            cleaned == prefix -> ""
+            cleaned.startsWith("$prefix/") -> cleaned.removePrefix("$prefix/")
+            else -> "Download"
+        }
+        val docId = if (relPath.isEmpty()) "primary:" else "primary:$relPath"
+        val docUri = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", docId)
+        candidates.add(
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(docUri, DocumentsContract.Document.MIME_TYPE_DIR)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
+        if (relPath.equals("Download", ignoreCase = true) || relPath.equals("Downloads", ignoreCase = true)) {
+            candidates.add(
+                Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+        }
+    }
+
+    // Final reliable fallbacks on OPPO / ColorOS and AOSP
+    candidates.add(
+        Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    )
+    candidates.add(
+        Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(
+                Uri.parse("content://com.android.externalstorage.documents/root/primary"),
+                DocumentsContract.Document.MIME_TYPE_DIR,
+            )
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    )
+
+    for (intent in candidates) {
+        try {
+            if (intent.resolveActivity(context.packageManager) != null) {
+                context.startActivity(intent)
+                return true
+            }
+        } catch (_: Exception) {
+        }
+    }
+    return false
+}
 
 fun openUri(context: Context, uriStr: String) {
     val uri = Uri.parse(uriStr)

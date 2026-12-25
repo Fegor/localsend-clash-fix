@@ -511,7 +511,8 @@ class _ReceiveTabState extends State<ReceiveTab> with Refena {
                             padding: const EdgeInsets.only(top: 10),
                             child: _SaveFolderCard(
                               destination: destination,
-                              organizeByDate: autoSync.organizeByDate,
+                              isAndroid: autoSync.isAndroidServer,
+                              organizeByDate: !autoSync.isAndroidServer && autoSync.organizeByDate,
                               onChangeFolder: () => unawaited(_pickSaveFolder()),
                               onOpenFolder: () => unawaited(_openSaveFolder()),
                             ),
@@ -727,98 +728,134 @@ class _WifiReminderBanner extends StatelessWidget {
 
 class _SaveFolderCard extends StatelessWidget {
   final String? destination;
+  final bool isAndroid;
   final bool organizeByDate;
   final VoidCallback onChangeFolder;
   final VoidCallback onOpenFolder;
 
   const _SaveFolderCard({
     required this.destination,
+    required this.isAndroid,
     required this.organizeByDate,
     required this.onChangeFolder,
     required this.onOpenFolder,
   });
 
+  String _formatDisplayPath() {
+    if (!isAndroid) {
+      return destination ?? '默认下载文件夹 (Downloads)';
+    }
+    if (destination == null || destination!.isEmpty) {
+      return '手机存储 / Download';
+    }
+    final raw = destination!;
+    if (raw.startsWith('content://')) {
+      final decoded = Uri.decodeFull(raw);
+      final treeIdx = decoded.indexOf('/tree/');
+      if (treeIdx >= 0) {
+        final tail = decoded.substring(treeIdx + 6);
+        final colonIdx = tail.indexOf(':');
+        if (colonIdx >= 0) {
+          final volume = tail.substring(0, colonIdx);
+          final rel = tail.substring(colonIdx + 1).replaceAll('/', ' / ');
+          final prefix = volume == 'primary' ? '手机存储' : '外部存储';
+          return rel.isEmpty ? prefix : '$prefix / $rel';
+        }
+      }
+      return decoded;
+    }
+    const prefix = '/storage/emulated/0/';
+    if (raw.startsWith(prefix)) {
+      return '手机存储 / ${raw.substring(prefix.length).replaceAll('/', ' / ')}';
+    }
+    return raw;
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final displayPath = destination ?? '默认下载文件夹 (Downloads)';
+    final displayPath = _formatDisplayPath();
 
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 460),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        decoration: BoxDecoration(
-          color: colors.surfaceContainerHigh,
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                color: colors.primary.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Icon(Icons.folder_rounded, color: colors.primary, size: 19),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+      child: Material(
+        color: colors.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(16),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onOpenFolder,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: colors.primary.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(Icons.folder_rounded, color: colors.primary, size: 19),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('保存到文件夹', style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
-                      if (organizeByDate) ...[
-                        const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                          decoration: BoxDecoration(
-                            color: colors.primaryContainer.withValues(alpha: 0.75),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            '按日期归档',
-                            style: textTheme.labelSmall?.copyWith(
-                              color: colors.onPrimaryContainer,
-                              fontSize: 10,
+                      Row(
+                        children: [
+                          Text('保存到文件夹', style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+                          if (organizeByDate) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                              decoration: BoxDecoration(
+                                color: colors.primaryContainer.withValues(alpha: 0.75),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                '按日期归档',
+                                style: textTheme.labelSmall?.copyWith(
+                                  color: colors.onPrimaryContainer,
+                                  fontSize: 10,
+                                ),
+                              ),
                             ),
-                          ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Tooltip(
+                        message: displayPath,
+                        child: Text(
+                          displayPath,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
                         ),
-                      ],
+                      ),
                     ],
                   ),
-                  const SizedBox(height: 2),
-                  Tooltip(
-                    message: displayPath,
-                    child: Text(
-                      displayPath,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-                    ),
+                ),
+                const SizedBox(width: 6),
+                TextButton(
+                  onPressed: onChangeFolder,
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   ),
-                ],
-              ),
+                  child: const Text('更改'),
+                ),
+                IconButton(
+                  tooltip: '打开文件夹',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.folder_open_rounded, size: 19),
+                  onPressed: onOpenFolder,
+                ),
+              ],
             ),
-            const SizedBox(width: 6),
-            TextButton(
-              onPressed: onChangeFolder,
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              ),
-              child: const Text('更改'),
-            ),
-            IconButton(
-              tooltip: '打开文件夹',
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.folder_open_rounded, size: 19),
-              onPressed: onOpenFolder,
-            ),
-          ],
+          ),
         ),
       ),
     );

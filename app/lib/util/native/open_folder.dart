@@ -13,6 +13,13 @@ Future<void> openFolder({
   required String folderPath,
   String? fileName,
 }) async {
+  if (checkPlatform([TargetPlatform.android])) {
+    final opened = await android_channel.openFolderAndroid(path: folderPath);
+    if (opened) {
+      return;
+    }
+  }
+
   if (folderPath.startsWith('content://')) {
     await android_channel.openContentUri(uri: folderPath);
     return;

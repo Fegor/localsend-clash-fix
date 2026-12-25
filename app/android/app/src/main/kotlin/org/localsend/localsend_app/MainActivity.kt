@@ -279,6 +279,11 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
 
+                "openFolder" -> {
+                    val path = call.argument<String>("path") ?: ""
+                    result.success(openFolderNative(this, path))
+                }
+
                 "openGallery" -> {
                     openGallery()
                     result.success(null)

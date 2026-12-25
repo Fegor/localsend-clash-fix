@@ -4,7 +4,7 @@ homepage: https://localsend.org/
 publish_to: "none"
 resolution: workspace
 
-version: 1.19.7+72
+version: 1.19.8+73
 
 environment:
   flutter: ^3.41.0

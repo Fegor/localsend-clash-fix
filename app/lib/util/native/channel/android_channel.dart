@@ -73,6 +73,20 @@ Future<void> openContentUri({
   });
 }
 
+Future<bool> openFolderAndroid({
+  required String path,
+}) async {
+  try {
+    final opened = await _methodChannel.invokeMethod<bool>('openFolder', {
+      'path': path,
+    });
+    return opened ?? false;
+  } catch (e) {
+    _logger.warning('Could not open Android folder: $path', e);
+    return false;
+  }
+}
+
 /// Tells MainActivity that the Dart side is now subscribed to the share_handler media stream,
 /// so share intents that were held back during app start can be replayed.
 Future<void> flushPendingShareIntentsAndroid() async {
