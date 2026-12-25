@@ -833,17 +833,20 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
 
       if (!anyReached) {
         _idleTicksWithoutReachablePhone++;
-        if (!manual && _idleTicksWithoutReachablePhone >= 3) {
+        if (!manual && _idleTicksWithoutReachablePhone >= 2) {
           // Phone may have returned to the office with a new DHCP IP; quietly re-scan.
-          _idleTicksWithoutReachablePhone = 0;
           unawaited(ref.global.dispatchAsync(StartSmartScan()));
         }
       } else {
         _idleTicksWithoutReachablePhone = 0;
       }
 
+      // Tolerate 1 transient missed poll while a locked phone wakes its Wi-Fi radio.
+      final keepGrace = onlineAliases.isEmpty && !manual && state.onlinePhoneAliases.isNotEmpty && _idleTicksWithoutReachablePhone < 2;
+      final effectiveOnlineAliases = keepGrace ? state.onlinePhoneAliases : onlineAliases;
+
       state = state.copyWith(
-        onlinePhoneAliases: onlineAliases,
+        onlinePhoneAliases: effectiveOnlineAliases,
         boundPhoneAliases: _trackedPhones.values.map((e) => e.alias).toList(),
         unpairedPhones: const [],
         waitingApprovalPhoneAlias: pendingApprovalAlias,
@@ -861,7 +864,7 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
     int? statusCode;
 
     for (final https in [false, true]) {
-      final client = await _createSyncClient(https: https, host: candidate.ip, timeout: const Duration(seconds: 3));
+      final client = await _createSyncClient(https: https, host: candidate.ip, timeout: const Duration(seconds: 5));
       try {
         final uri = _buildSyncUri(
           https: https,
@@ -869,10 +872,10 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
           port: candidate.syncPort,
           path: '/api/auto-sync/status',
         );
-        final req = await client.getUrl(uri).timeout(const Duration(seconds: 3));
+        final req = await client.getUrl(uri).timeout(const Duration(seconds: 5));
         headers.forEach(req.headers.set);
-        final res = await req.close().timeout(const Duration(seconds: 3));
-        final body = await res.transform(utf8.decoder).join().timeout(const Duration(seconds: 3));
+        final res = await req.close().timeout(const Duration(seconds: 5));
+        final body = await res.transform(utf8.decoder).join().timeout(const Duration(seconds: 5));
         statusCode = res.statusCode;
         workingHttps = https;
         try {

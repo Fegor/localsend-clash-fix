@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:localsend_app/model/cross_file.dart';
@@ -127,6 +129,9 @@ class _PullSharePageState extends State<PullSharePage> with SingleTickerProvider
     final localIps = context.watch(localIpProvider.select((s) => s.localIps));
     final sessions = webDownloadState?.sessions.values.toList() ?? const [];
     final hasConnectedPeer = sessions.isNotEmpty;
+    final isSenderDesktop = !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+    final peerLabel = isSenderDesktop ? '手机' : '电脑';
+    final peerIcon = isSenderDesktop ? Icons.smartphone_rounded : Icons.computer_rounded;
 
     return PopScope(
       canPop: false,
@@ -137,7 +142,7 @@ class _PullSharePageState extends State<PullSharePage> with SingleTickerProvider
       },
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('等待电脑接收'),
+          title: Text('等待$peerLabel接收'),
           leading: IconButton(
             icon: const Icon(Icons.close),
             onPressed: () => unawaited(_closeAndRestore()),
@@ -201,7 +206,7 @@ class _PullSharePageState extends State<PullSharePage> with SingleTickerProvider
                               ),
                               const SizedBox(height: 24),
                               Text(
-                                hasConnectedPeer ? '电脑已连接并开始接收' : '已准备就绪，等待电脑接收',
+                                hasConnectedPeer ? '$peerLabel已连接并开始接收' : '已准备就绪，等待$peerLabel接收',
                                 style: textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
                                 textAlign: TextAlign.center,
                               ),
@@ -227,7 +232,7 @@ class _PullSharePageState extends State<PullSharePage> with SingleTickerProvider
                                         color: colors.primaryContainer,
                                         borderRadius: BorderRadius.circular(12),
                                       ),
-                                      child: Icon(Icons.computer_rounded, color: colors.onPrimaryContainer, size: 22),
+                                      child: Icon(peerIcon, color: colors.onPrimaryContainer, size: 22),
                                     ),
                                     const SizedBox(width: 14),
                                     Expanded(
@@ -235,12 +240,12 @@ class _PullSharePageState extends State<PullSharePage> with SingleTickerProvider
                                         crossAxisAlignment: CrossAxisAlignment.start,
                                         children: [
                                           Text(
-                                            '在电脑端点击「立即接收」',
+                                            '在$peerLabel端点击「立即接收」',
                                             style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
                                           ),
                                           const SizedBox(height: 2),
                                           Text(
-                                            '打开电脑 LocalSend 的「接收」页即可看到本机卡片，已开启自动放行，无需二次确认。',
+                                            '打开$peerLabel LocalSend 的「接收」页即可看到本机卡片，已开启自动放行，无需二次确认。',
                                             style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
                                           ),
                                         ],

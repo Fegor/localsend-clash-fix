@@ -268,7 +268,7 @@ class SettingsTab extends StatelessWidget {
                     textAlign: TextAlign.center,
                   ),
                   orElse: () => Text(
-                    'LocalSend v1.19.6 · Jeff Modified · 局域网免防火墙全自动同步',
+                    'LocalSend v1.19.7 · Jeff Modified · 局域网免防火墙全自动同步',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
                     textAlign: TextAlign.center,
                   ),

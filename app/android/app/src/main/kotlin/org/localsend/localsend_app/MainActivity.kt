@@ -3,7 +3,6 @@ package org.localsend.localsend_app
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.content.ComponentName
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
@@ -485,27 +484,10 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    /// Opens the OEM-specific background / auto-start / battery management page on
-    /// ColorOS (OPPO / OnePlus / Realme), falling back cleanly to the app's
-    /// system details screen where "耗电管理 -> 允许完全后台行为 & 允许自启动" lives.
+    /// Opens LocalSend's exact App Info page (`Settings.ACTION_APPLICATION_DETAILS_SETTINGS`)
+    /// where OPPO / ColorOS 15 exposes "耗电管理 -> 允许完全后台行为 / 允许后台活动"
+    /// and "自启动" directly for this app with zero hunting.
     private fun openOemBackgroundSettings() {
-        val oemIntents = listOf(
-            // ColorOS 12–15 / Oplus battery & background management
-            Intent().setComponent(ComponentName("com.oplus.battery", "com.oplus.powermanager.fuelgaue.PowerUsageModelActivity")),
-            Intent().setComponent(ComponentName("com.coloros.safecenter", "com.coloros.safecenter.startupapp.StartupAppListActivity")),
-            Intent().setComponent(ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity")),
-            Intent().setComponent(ComponentName("com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity")),
-        )
-        for (candidate in oemIntents) {
-            try {
-                candidate.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                if (packageManager.resolveActivity(candidate, PackageManager.MATCH_DEFAULT_ONLY) != null) {
-                    startActivity(candidate)
-                    return
-                }
-            } catch (_: Exception) {
-            }
-        }
         try {
             val detailsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                 data = Uri.parse("package:$packageName")

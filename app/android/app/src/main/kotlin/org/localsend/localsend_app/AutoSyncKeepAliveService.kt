@@ -193,6 +193,22 @@ class AutoSyncKeepAliveService : Service() {
             } catch (e: Exception) {
                 Log.w(TAG, "Unable to start AutoSyncKeepAliveService: ${e.message}")
             }
+            MediaChangeWakeJobService.schedule(appCtx)
+        }
+
+        /**
+         * Called by OS wakeups ([MediaChangeWakeJobService] and [KeepAliveAlarmReceiver])
+         * to keep the `:53318` server socket healthy, announce on Wi-Fi, and re-arm the
+         * next Wi-Fi heartbeat.
+         */
+        fun wakeAndAnnounce(context: Context) {
+            val appCtx = context.applicationContext
+            val inst = activeInstance
+            if (inst == null || !isRunning) {
+                startServiceCompat(appCtx)
+                return
+            }
+            inst.onOsWakePulse()
         }
 
         fun approvePendingClient(context: Context): Boolean {
@@ -324,6 +340,7 @@ class AutoSyncKeepAliveService : Service() {
         runningFlag.set(true)
         registerLanNetworkMonitor()
         startOrRestartHttpServer()
+        MediaChangeWakeJobService.schedule(applicationContext)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -362,6 +379,7 @@ class AutoSyncKeepAliveService : Service() {
             activeInstance = null
         }
         stopAnnounceHeartbeat()
+        KeepAliveAlarmReceiver.cancel(applicationContext)
         releaseWifiLocks()
         unregisterLanNetworkMonitor()
         closeServerSocket()
@@ -626,17 +644,36 @@ class AutoSyncKeepAliveService : Service() {
         }
     }
 
+    private fun onOsWakePulse() {
+        startOrRestartHttpServer()
+        if (wifiConnected) {
+            acquireWifiLocks()
+            val lan = wifiNetwork ?: ethernetNetwork
+            if (lan != null) {
+                bindProcessToLan(lan)
+            }
+            triggerAnnounceBurst()
+            KeepAliveAlarmReceiver.scheduleNext(applicationContext)
+        } else {
+            KeepAliveAlarmReceiver.cancel(applicationContext)
+        }
+        refreshNotification()
+    }
+
     private fun onLanStateChanged() {
         val candidate = wifiNetwork ?: ethernetNetwork
         wifiConnected = candidate != null
 
         if (candidate != null) {
+            startOrRestartHttpServer()
             acquireWifiLocks()
             bindProcessToLan(candidate)
             startAnnounceHeartbeat()
             triggerAnnounceBurst()
+            KeepAliveAlarmReceiver.scheduleNext(applicationContext)
         } else {
             stopAnnounceHeartbeat()
+            KeepAliveAlarmReceiver.cancel(applicationContext)
             releaseWifiLocks()
             bindProcessToLan(null)
         }
