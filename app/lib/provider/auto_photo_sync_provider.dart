@@ -912,6 +912,15 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
 
     final phoneAlias = (statusJson?['alias'] as String?) ?? candidate.alias;
     final hasPerm = statusJson?['hasPermission'] == true;
+
+    // Immediately show connected status before querying or transferring files.
+    if (!state.onlinePhoneAliases.contains(phoneAlias)) {
+      state = state.copyWith(
+        onlinePhoneAliases: [...state.onlinePhoneAliases, phoneAlias],
+        clearWaitingApproval: true,
+      );
+    }
+
     if (!hasPerm) {
       state = state.copyWith(
         notice: '请在手机「$phoneAlias」上授予相册读取权限',
@@ -969,26 +978,55 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
       final decoded = jsonDecode(listBody) as Map<String, dynamic>;
       final rawPhotos = (decoded['photos'] as List?) ?? const [];
 
+      final baseDestDir = await getDestinationDir();
+      final organizeByDate = state.organizeByDate;
+
       final syncedSet = tracked.syncedIds.toSet();
       final pendingPhotos = <Map<String, dynamic>>[];
+      var skippedExistingOnDisk = false;
       for (final item in rawPhotos) {
         final map = (item as Map).cast<String, dynamic>();
         final id = map['id'] as String?;
-        if (id != null && !syncedSet.contains(id)) {
-          pendingPhotos.add(map);
+        if (id == null) {
+          continue;
         }
+        final legacyId = id.startsWith('img_') ? id.substring(4) : id;
+        if (syncedSet.contains(id) || syncedSet.contains(legacyId)) {
+          continue;
+        }
+
+        // Disk-level deduplication: if a file with the exact same name and size
+        // already exists in the target folder, record it as synced and skip so
+        // photos are never duplicated as "xxx (1).jpg" after reinstalls/updates.
+        final rawFileName = (map['fileName'] as String?) ?? 'photo_$id.jpg';
+        final modifiedMillis = (map['modifiedMillis'] as num?)?.toInt();
+        final expectedSize = (map['size'] as num?)?.toInt() ?? 0;
+        final targetDir = organizeByDate ? _dateSubfolder(baseDestDir, modifiedMillis) : baseDestDir;
+        final safeName = _sanitizeFileName(rawFileName);
+        final existingFile = File(p.join(targetDir, safeName));
+        if (existingFile.existsSync()) {
+          final existingLen = existingFile.lengthSync();
+          if (expectedSize <= 0 || existingLen == expectedSize) {
+            tracked.syncedIds.add(id);
+            syncedSet.add(id);
+            skippedExistingOnDisk = true;
+            continue;
+          }
+        }
+
+        pendingPhotos.add(map);
       }
 
       if (pendingPhotos.isEmpty) {
         if (state.notice != null) {
           state = state.copyWith(clearNotice: true);
         }
-        await _saveDesktopLedger();
+        if (skippedExistingOnDisk || isNewlyBound) {
+          await _saveDesktopLedger();
+        }
         return (reached: true, onlineAlias: phoneAlias, pendingApprovalAlias: null);
       }
 
-      final baseDestDir = await getDestinationDir();
-      final organizeByDate = state.organizeByDate;
       state = state.copyWith(
         isSyncing: true,
         currentBatchIndex: 0,
@@ -1117,10 +1155,14 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
     return p.join(baseDestDir, '$y-$m-$d');
   }
 
-  Future<File> _resolveUniqueFile(String destDir, String rawFileName) async {
+  String _sanitizeFileName(String rawFileName) {
     final cleaned = p.basename(rawFileName.replaceAll('\\', '/'));
     final safeName = Platform.isWindows ? cleaned.replaceAll(RegExp(r'[<>:"|?*]'), '_') : cleaned;
-    final finalName = safeName.isEmpty ? 'photo.jpg' : safeName;
+    return safeName.isEmpty ? 'photo.jpg' : safeName;
+  }
+
+  Future<File> _resolveUniqueFile(String destDir, String rawFileName) async {
+    final finalName = _sanitizeFileName(rawFileName);
 
     final dir = Directory(destDir);
     if (!dir.existsSync()) {

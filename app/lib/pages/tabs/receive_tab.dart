@@ -391,7 +391,7 @@ class _ReceiveTabState extends State<ReceiveTab> with Refena {
     final autoSync = context.watch(autoPhotoSyncProvider);
     final readyDevices = nearbyDevices.where((d) => d.download || _probedReadyFingerprints.contains(d.fingerprint)).toList();
 
-    final bool isPeerConnected = autoSync.isAndroidServer ? autoSync.pcConnected : autoSync.onlinePhoneAliases.isNotEmpty;
+    final bool isPeerConnected = autoSync.isAndroidServer ? autoSync.pcConnected : (autoSync.onlinePhoneAliases.isNotEmpty || autoSync.isSyncing);
     final bool isNarrow = MediaQuery.sizeOf(context).width < 600;
 
     final cornerIcons = Row(
