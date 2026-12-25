@@ -243,6 +243,34 @@ Future<void> openOemBackgroundSettingsAndroid() async {
   }
 }
 
+Future<({String? ssid, bool hasLocationPermission})> getWifiSsidAndroid() async {
+  try {
+    final result = await _methodChannel.invokeMethod<Map>('getWifiSsid');
+    if (result == null) {
+      return (ssid: null, hasLocationPermission: false);
+    }
+    final map = result.cast<String, dynamic>();
+    final raw = (map['ssid'] as String?)?.trim();
+    return (
+      ssid: (raw != null && raw.isNotEmpty) ? raw : null,
+      hasLocationPermission: map['hasLocationPermission'] == true,
+    );
+  } catch (e) {
+    _logger.warning('Could not read Android Wi-Fi SSID', e);
+    return (ssid: null, hasLocationPermission: false);
+  }
+}
+
+Future<bool> requestLocationPermissionAndroid() async {
+  try {
+    final granted = await _methodChannel.invokeMethod<bool>('requestLocationPermission');
+    return granted ?? false;
+  } catch (e) {
+    _logger.warning('Could not request Android location permission', e);
+    return false;
+  }
+}
+
 @MappableClass()
 class PickDirectoryResult with PickDirectoryResultMappable {
   final String directoryUri;

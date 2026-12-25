@@ -62,7 +62,11 @@ class AutoPhotoSyncState {
   final bool running;
   final bool isAndroidServer;
   final bool hasPhotoPermission;
+  final bool hasLocationPermission;
   final bool batteryOptimizationIgnored;
+  final bool pcConnected;
+  final String? connectedPeerAlias;
+  final String? wifiSsid;
   final bool organizeByDate;
   final bool syncVideos;
   final bool isSyncing;
@@ -85,7 +89,11 @@ class AutoPhotoSyncState {
     this.running = false,
     this.isAndroidServer = false,
     this.hasPhotoPermission = true,
+    this.hasLocationPermission = true,
     this.batteryOptimizationIgnored = true,
+    this.pcConnected = false,
+    this.connectedPeerAlias,
+    this.wifiSsid,
     this.organizeByDate = true,
     this.syncVideos = true,
     this.isSyncing = false,
@@ -109,7 +117,13 @@ class AutoPhotoSyncState {
     bool? running,
     bool? isAndroidServer,
     bool? hasPhotoPermission,
+    bool? hasLocationPermission,
     bool? batteryOptimizationIgnored,
+    bool? pcConnected,
+    String? connectedPeerAlias,
+    bool clearConnectedPeerAlias = false,
+    String? wifiSsid,
+    bool clearWifiSsid = false,
     bool? organizeByDate,
     bool? syncVideos,
     bool? isSyncing,
@@ -135,7 +149,11 @@ class AutoPhotoSyncState {
       running: running ?? this.running,
       isAndroidServer: isAndroidServer ?? this.isAndroidServer,
       hasPhotoPermission: hasPhotoPermission ?? this.hasPhotoPermission,
+      hasLocationPermission: hasLocationPermission ?? this.hasLocationPermission,
       batteryOptimizationIgnored: batteryOptimizationIgnored ?? this.batteryOptimizationIgnored,
+      pcConnected: pcConnected ?? this.pcConnected,
+      connectedPeerAlias: clearConnectedPeerAlias ? null : (connectedPeerAlias ?? this.connectedPeerAlias),
+      wifiSsid: clearWifiSsid ? null : (wifiSsid ?? this.wifiSsid),
       organizeByDate: organizeByDate ?? this.organizeByDate,
       syncVideos: syncVideos ?? this.syncVideos,
       isSyncing: isSyncing ?? this.isSyncing,
@@ -340,14 +358,25 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
     final syncedCount = (snapshot['totalSyncedCount'] as num?)?.toInt() ?? state.totalSyncedCount;
     final trustedCount = (snapshot['trustedClientCount'] as num?)?.toInt() ?? state.trustedClientCount;
     final hasPerm = snapshot['hasPhotoPermission'] == true;
+    final pcConnected = snapshot['pcConnected'] == true;
+    final connectedPeerAlias = snapshot['connectedPeerAlias'] as String?;
     final peerAlias = snapshot['lastPeerAlias'] as String?;
     final lastAtMs = (snapshot['lastSyncedAtMillis'] as num?)?.toInt() ?? 0;
     final lastFile = (snapshot['lastFileName'] as String?) ?? state.currentFileName;
+
+    final wifiInfo = await getWifiSsidAndroid();
+    final resolvedSsid = wifiInfo.ssid ?? (snapshot['wifiSsid'] as String?);
 
     state = state.copyWith(
       running: true,
       isAndroidServer: true,
       hasPhotoPermission: hasPerm,
+      hasLocationPermission: wifiInfo.hasLocationPermission,
+      pcConnected: pcConnected,
+      connectedPeerAlias: connectedPeerAlias,
+      clearConnectedPeerAlias: !pcConnected || connectedPeerAlias == null,
+      wifiSsid: resolvedSsid,
+      clearWifiSsid: resolvedSsid == null,
       trustedClientCount: trustedCount,
       totalSyncedCount: syncedCount,
       lastPeerAlias: peerAlias ?? state.lastPeerAlias,
@@ -383,6 +412,14 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
       return;
     }
     await openOemBackgroundSettingsAndroid();
+  }
+
+  Future<void> requestAndroidLocationForWifiName() async {
+    if (kIsWeb || !Platform.isAndroid) {
+      return;
+    }
+    await requestLocationPermissionAndroid();
+    await _pollNativeAndroidStatus();
   }
 
   Future<void> setOrganizeByDate(bool enabled) async {
@@ -752,6 +789,14 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
     }
     _syncInFlight = true;
     try {
+      final desktopWifiSsid = await getWindowsWifiSsid();
+      if (desktopWifiSsid != state.wifiSsid) {
+        state = state.copyWith(
+          wifiSsid: desktopWifiSsid,
+          clearWifiSsid: desktopWifiSsid == null,
+        );
+      }
+
       var collected = _collectCandidates();
       if (collected.candidates.isEmpty && collected.multipleUnpaired.isEmpty && (manual || _idleTicksWithoutReachablePhone >= 2)) {
         _idleTicksWithoutReachablePhone = 0;

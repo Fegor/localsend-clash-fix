@@ -44,6 +44,7 @@ private const val REQUEST_CODE_PICK_FILE = 3
 private const val REQUEST_CODE_LOCAL_NETWORK = 4
 private const val REQUEST_CODE_PHOTO_PERMISSION = 5
 private const val REQUEST_CODE_NOTIFICATION_PERMISSION = 6
+private const val REQUEST_CODE_LOCATION_PERMISSION = 7
 
 // Not available as a constant in compileSdk 36.
 private const val PERMISSION_ACCESS_LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
@@ -54,6 +55,7 @@ class MainActivity : FlutterActivity() {
     private var pendingPermissionResult: MethodChannel.Result? = null
     private var pendingPhotoPermissionResult: MethodChannel.Result? = null
     private var pendingNotificationPermissionResult: MethodChannel.Result? = null
+    private var pendingLocationPermissionResult: MethodChannel.Result? = null
     private var multicastLock: WifiManager.MulticastLock? = null
     private var lanNetworkCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile
@@ -395,6 +397,30 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
 
+                "getWifiSsid" -> {
+                    result.success(
+                        mapOf(
+                            "ssid" to queryCurrentWifiSsid(),
+                            "hasLocationPermission" to hasLocationPermission(),
+                        )
+                    )
+                }
+
+                "requestLocationPermission" -> {
+                    if (hasLocationPermission()) {
+                        result.success(true)
+                    } else {
+                        pendingLocationPermissionResult = result
+                        requestPermissions(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                            ),
+                            REQUEST_CODE_LOCATION_PERMISSION,
+                        )
+                    }
+                }
+
                 else -> result.notImplemented()
             }
         }
@@ -416,6 +442,27 @@ class MainActivity : FlutterActivity() {
         } else {
             true
         }
+    }
+
+    private fun hasLocationPermission(): Boolean {
+        return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    }
+
+    @Suppress("DEPRECATION")
+    private fun queryCurrentWifiSsid(): String? {
+        val cached = AutoSyncKeepAliveService.currentWifiSsid
+        if (!cached.isNullOrEmpty()) {
+            return cached
+        }
+        try {
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            val legacy = AutoSyncKeepAliveService.cleanSsid(wm?.connectionInfo?.ssid)
+            if (legacy != null) {
+                return legacy
+            }
+        } catch (_: Exception) {
+        }
+        return null
     }
 
     private fun isBatteryOptimizationIgnored(): Boolean {
@@ -484,6 +531,10 @@ class MainActivity : FlutterActivity() {
         } else if (requestCode == REQUEST_CODE_NOTIFICATION_PERMISSION) {
             pendingNotificationPermissionResult?.success(grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED)
             pendingNotificationPermissionResult = null
+        } else if (requestCode == REQUEST_CODE_LOCATION_PERMISSION) {
+            val granted = grantResults.isNotEmpty() && grantResults.any { it == PackageManager.PERMISSION_GRANTED }
+            pendingLocationPermissionResult?.success(granted)
+            pendingLocationPermissionResult = null
         }
     }
 

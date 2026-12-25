@@ -391,7 +391,40 @@ class _ReceiveTabState extends State<ReceiveTab> with Refena {
     final autoSync = context.watch(autoPhotoSyncProvider);
     final readyDevices = nearbyDevices.where((d) => d.download || _probedReadyFingerprints.contains(d.fingerprint)).toList();
 
-    final bool isPeerConnected = autoSync.isAndroidServer ? autoSync.trustedClientCount > 0 : autoSync.onlinePhoneAliases.isNotEmpty;
+    final bool isPeerConnected = autoSync.isAndroidServer ? autoSync.pcConnected : autoSync.onlinePhoneAliases.isNotEmpty;
+    final bool isNarrow = MediaQuery.sizeOf(context).width < 600;
+
+    final cornerIcons = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (!_showAdvanced)
+          AnimatedOpacity(
+            opacity: _showHistoryButton ? 1 : 0,
+            duration: const Duration(milliseconds: 200),
+            child: CustomIconButton(
+              onPressed: () async {
+                await context.push(() => const ReceiveHistoryPage());
+              },
+              child: const Icon(Icons.history),
+            ),
+          ),
+        CustomIconButton(
+          key: const ValueKey('info-btn'),
+          onPressed: _toggleAdvanced,
+          child: const Icon(Icons.info),
+        ),
+      ],
+    );
+
+    final wifiBanner = _WifiReminderBanner(
+      online: serverState != null && localIps.isNotEmpty,
+      connected: isPeerConnected,
+      isAndroidServer: autoSync.isAndroidServer,
+      primaryIp: localIps.isNotEmpty ? localIps.first : null,
+      wifiSsid: autoSync.wifiSsid,
+      canRequestWifiName: autoSync.isAndroidServer && !autoSync.hasLocationPermission && autoSync.wifiSsid == null,
+      onRequestWifiName: () => unawaited(ref.notifier(autoPhotoSyncProvider).requestAndroidLocationForWifiName()),
+    );
 
     return Stack(
       children: [
@@ -399,39 +432,29 @@ class _ReceiveTabState extends State<ReceiveTab> with Refena {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: ResponsiveListView.defaultMaxWidth),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
               child: ColumnListView(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _WifiReminderBanner(
-                          online: serverState != null && localIps.isNotEmpty,
-                          connected: isPeerConnected,
-                          isAndroidServer: autoSync.isAndroidServer,
-                          primaryIp: localIps.isNotEmpty ? localIps.first : null,
+                  if (isNarrow) ...[
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: cornerIcons,
+                    ),
+                    const SizedBox(height: 4),
+                    wifiBanner,
+                  ] else
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: wifiBanner),
+                        const SizedBox(width: 6),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: cornerIcons,
                         ),
-                      ),
-                      const SizedBox(width: 6),
-                      if (!_showAdvanced)
-                        AnimatedOpacity(
-                          opacity: _showHistoryButton ? 1 : 0,
-                          duration: const Duration(milliseconds: 200),
-                          child: CustomIconButton(
-                            onPressed: () async {
-                              await context.push(() => const ReceiveHistoryPage());
-                            },
-                            child: const Icon(Icons.history),
-                          ),
-                        ),
-                      CustomIconButton(
-                        key: const ValueKey('info-btn'),
-                        onPressed: _toggleAdvanced,
-                        child: const Icon(Icons.info),
-                      ),
-                    ],
-                  ),
+                      ],
+                    ),
                   Expanded(
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
@@ -549,12 +572,18 @@ class _WifiReminderBanner extends StatelessWidget {
   final bool connected;
   final bool isAndroidServer;
   final String? primaryIp;
+  final String? wifiSsid;
+  final bool canRequestWifiName;
+  final VoidCallback onRequestWifiName;
 
   const _WifiReminderBanner({
     required this.online,
     required this.connected,
     required this.isAndroidServer,
     required this.primaryIp,
+    required this.wifiSsid,
+    required this.canRequestWifiName,
+    required this.onRequestWifiName,
   });
 
   @override
@@ -572,13 +601,24 @@ class _WifiReminderBanner extends StatelessWidget {
       statusDotColor = colors.error;
       statusTextColor = colors.error;
     } else if (connected) {
-      statusLabel = isAndroidServer ? '已就绪' : '已连接';
+      statusLabel = '已连接';
       statusDotColor = Colors.green;
       statusTextColor = Colors.green.shade800;
     } else {
-      statusLabel = isAndroidServer ? '待配对' : '未连接';
+      statusLabel = '未连接';
       statusDotColor = Colors.orange;
       statusTextColor = Colors.orange.shade900;
+    }
+
+    final String wifiLabel;
+    if (!online) {
+      wifiLabel = '未连接 Wi-Fi';
+    } else if (wifiSsid != null && wifiSsid!.isNotEmpty) {
+      wifiLabel = 'Wi-Fi：$wifiSsid';
+    } else if (isAndroidServer) {
+      wifiLabel = 'Wi-Fi 名称未知';
+    } else {
+      wifiLabel = '有线局域网 / Wi-Fi';
     }
 
     return Container(
@@ -588,53 +628,96 @@ class _WifiReminderBanner extends StatelessWidget {
         borderRadius: BorderRadius.circular(13),
         border: Border.all(color: accentColor.withValues(alpha: 0.25)),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Icon(
-            online ? Icons.wifi_rounded : Icons.wifi_off_rounded,
-            size: 18,
-            color: accentColor,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              online ? '请确保电脑与手机在同一 Wi-Fi 下' : '未检测到局域网 Wi-Fi，请检查网络',
-              style: textTheme.labelMedium?.copyWith(
-                fontWeight: FontWeight.w600,
-                color: online ? colors.onPrimaryContainer : colors.onErrorContainer,
+          Row(
+            children: [
+              Icon(
+                online ? Icons.wifi_rounded : Icons.wifi_off_rounded,
+                size: 17,
+                color: accentColor,
               ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          const SizedBox(width: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: colors.surface.withValues(alpha: 0.85),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 7,
-                  height: 7,
-                  decoration: BoxDecoration(
-                    color: statusDotColor,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                const SizedBox(width: 5),
-                Text(
-                  primaryIp != null ? '$primaryIp · $statusLabel' : statusLabel,
-                  style: textTheme.labelSmall?.copyWith(
-                    color: statusTextColor,
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  online ? '请确保电脑与手机连接在同一个 Wi-Fi 下' : '未检测到局域网 Wi-Fi，请检查网络',
+                  style: textTheme.labelMedium?.copyWith(
                     fontWeight: FontWeight.w600,
+                    color: online ? colors.onPrimaryContainer : colors.onErrorContainer,
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          Row(
+            children: [
+              Expanded(
+                child: canRequestWifiName
+                    ? InkWell(
+                        onTap: onRequestWifiName,
+                        borderRadius: BorderRadius.circular(6),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.location_on_outlined, size: 13, color: colors.primary),
+                            const SizedBox(width: 3),
+                            Flexible(
+                              child: Text(
+                                '点此显示当前 Wi-Fi 名称',
+                                style: textTheme.labelSmall?.copyWith(
+                                  color: colors.primary,
+                                  fontWeight: FontWeight.w600,
+                                  decoration: TextDecoration.underline,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    : Text(
+                        wifiLabel,
+                        style: textTheme.labelSmall?.copyWith(
+                          color: online ? colors.onPrimaryContainer.withValues(alpha: 0.88) : colors.onErrorContainer,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: colors.surface.withValues(alpha: 0.88),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        color: statusDotColor,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      primaryIp != null ? '$primaryIp · $statusLabel' : statusLabel,
+                      style: textTheme.labelSmall?.copyWith(
+                        color: statusTextColor,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -973,7 +1056,14 @@ class _AutoPhotoSyncCard extends StatelessWidget {
     final bool hasOnlinePhone = state.onlinePhoneAliases.isNotEmpty;
     final String title;
     if (state.isAndroidServer) {
-      title = state.trustedClientCount > 0 ? '自动照片/视频同步已就绪' : '自动同步待配对';
+      if (state.pcConnected) {
+        final pcName = state.connectedPeerAlias ?? state.lastPeerAlias ?? '电脑';
+        title = '已连接电脑：$pcName';
+      } else if (state.trustedClientCount > 0) {
+        title = '未连接到电脑';
+      } else {
+        title = '自动同步待配对';
+      }
     } else if (hasOnlinePhone) {
       title = '已连接手机：${state.onlinePhoneAliases.join('、')}';
     } else {
@@ -984,10 +1074,16 @@ class _AutoPhotoSyncCard extends StatelessWidget {
     if (state.notice != null) {
       subtitle = state.notice!;
     } else if (state.isAndroidServer) {
-      if (state.totalSyncedCount > 0) {
-        subtitle = '本次已同步 ${state.totalSyncedCount} 个文件至 ${state.lastPeerAlias ?? '电脑'}';
+      if (state.pcConnected) {
+        if (state.totalSyncedCount > 0) {
+          subtitle = '连接成功 · 本次已同步 ${state.totalSyncedCount} 个文件';
+        } else {
+          subtitle = '连接成功 · 新拍摄的照片与视频将自动同步';
+        }
+      } else if (state.totalSyncedCount > 0) {
+        subtitle = '上次已同步 ${state.totalSyncedCount} 个文件至 ${state.lastPeerAlias ?? '电脑'} · 等待电脑连接';
       } else if (state.trustedClientCount > 0) {
-        subtitle = '回到同一 Wi-Fi 后将自动静默同步新照片与视频';
+        subtitle = '等待电脑「${state.lastPeerAlias ?? '已配对电脑'}」连接（同一 Wi-Fi 自动同步）';
       } else {
         subtitle = '电脑端打开 LocalSend 后将自动发起一次性授权';
       }
@@ -1012,7 +1108,7 @@ class _AutoPhotoSyncCard extends StatelessWidget {
     }
 
     final statusDotColor = state.isAndroidServer
-        ? (state.trustedClientCount > 0 ? Colors.green : Colors.orange)
+        ? (state.pcConnected ? Colors.green : Colors.orange)
         : (hasOnlinePhone ? Colors.green : Colors.orange);
 
     return ConstrainedBox(

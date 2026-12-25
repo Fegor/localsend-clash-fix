@@ -14,6 +14,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.Uri
+import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
@@ -104,15 +105,39 @@ class AutoSyncKeepAliveService : Service() {
         private val deniedClientIds = ConcurrentHashMap.newKeySet<String>()
         private val totalSyncedCount = AtomicInteger(0)
         private val lastSyncedAtMillis = AtomicLong(0L)
+        private val lastClientHeartbeatMillis = AtomicLong(0L)
+
+        private const val PC_HEARTBEAT_TIMEOUT_MS = 35_000L
 
         @Volatile
         private var lastPeerAlias: String? = null
+
+        @Volatile
+        private var lastConnectedPeerAlias: String? = null
 
         @Volatile
         private var lastFileName: String = ""
 
         @Volatile
         private var wifiConnected: Boolean = false
+
+        @Volatile
+        var currentWifiSsid: String? = null
+            private set
+
+        fun cleanSsid(raw: String?): String? {
+            if (raw.isNullOrBlank()) return null
+            val stripped = raw.trim().removeSurrounding("\"").trim()
+            if (stripped.isEmpty() || stripped.equals("<unknown ssid>", ignoreCase = true) || stripped == "0x") {
+                return null
+            }
+            return stripped
+        }
+
+        fun isPcCurrentlyConnected(): Boolean {
+            val last = lastClientHeartbeatMillis.get()
+            return last > 0L && (System.currentTimeMillis() - last) <= PC_HEARTBEAT_TIMEOUT_MS
+        }
 
         fun saveConfig(
             context: Context,
@@ -220,9 +245,13 @@ class AutoSyncKeepAliveService : Service() {
                 null
             }
             val trustedPeerFallback = trusted.values.firstOrNull()?.first
+            val pcConnected = isPcCurrentlyConnected()
             return mapOf(
                 "running" to isRunning,
                 "wifiConnected" to wifiConnected,
+                "wifiSsid" to currentWifiSsid,
+                "pcConnected" to pcConnected,
+                "connectedPeerAlias" to (if (pcConnected) (lastConnectedPeerAlias ?: lastPeerAlias ?: trustedPeerFallback) else null),
                 "hasPhotoPermission" to DcimMediaHelper.hasPhotoPermission(context),
                 "trustedClientCount" to trusted.size,
                 "totalSyncedCount" to totalSyncedCount.get(),
@@ -389,12 +418,14 @@ class AutoSyncKeepAliveService : Service() {
         )
 
         val count = totalSyncedCount.get()
-        val peer = lastPeerAlias
+        val peer = lastConnectedPeerAlias ?: lastPeerAlias
+        val pcOnline = isPcCurrentlyConnected()
         val contentText = when {
             !wifiConnected -> "等待连接 Wi-Fi（外出省电待机中）"
+            pcOnline && !peer.isNullOrEmpty() && count > 0 -> "已连接 $peer · 已自动同步 $count 个文件"
+            pcOnline && !peer.isNullOrEmpty() -> "已连接 $peer · 自动同步照片和视频中"
             count > 0 && !peer.isNullOrEmpty() -> "Wi-Fi 在线 · 已自动同步 $count 个文件至 $peer"
-            count > 0 -> "Wi-Fi 在线 · 已自动同步 $count 个文件"
-            else -> "Wi-Fi 在线 · 锁屏与后台自动同步照片和视频中"
+            else -> "Wi-Fi 在线 · 等待电脑端连接自动同步"
         }
 
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -484,30 +515,32 @@ class AutoSyncKeepAliveService : Service() {
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
             .build()
 
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                val caps = cm.getNetworkCapabilities(network) ?: return
-                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
-                    wifiNetwork = network
-                    onLanStateChanged()
-                } else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
-                    ethernetNetwork = network
-                    onLanStateChanged()
+        val callback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            object : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
+                override fun onAvailable(network: Network) {
+                    handleNetworkCaps(cm, network, cm.getNetworkCapabilities(network))
+                }
+
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                    handleNetworkCaps(cm, network, networkCapabilities)
+                }
+
+                override fun onLost(network: Network) {
+                    handleNetworkLost(network)
                 }
             }
+        } else {
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    handleNetworkCaps(cm, network, cm.getNetworkCapabilities(network))
+                }
 
-            override fun onLost(network: Network) {
-                var changed = false
-                if (wifiNetwork == network) {
-                    wifiNetwork = null
-                    changed = true
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                    handleNetworkCaps(cm, network, networkCapabilities)
                 }
-                if (ethernetNetwork == network) {
-                    ethernetNetwork = null
-                    changed = true
-                }
-                if (changed) {
-                    onLanStateChanged()
+
+                override fun onLost(network: Network) {
+                    handleNetworkLost(network)
                 }
             }
         }
@@ -517,6 +550,61 @@ class AutoSyncKeepAliveService : Service() {
             lanNetworkCallback = callback
         } catch (e: Exception) {
             Log.w(TAG, "registerNetworkCallback failed: ${e.message}")
+        }
+    }
+
+    private fun handleNetworkCaps(cm: ConnectivityManager, network: Network, caps: NetworkCapabilities?) {
+        if (caps == null) return
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+            val prev = wifiNetwork
+            wifiNetwork = network
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val info = caps.transportInfo as? WifiInfo
+                val ssid = cleanSsid(info?.ssid)
+                if (ssid != null) {
+                    currentWifiSsid = ssid
+                }
+            }
+            if (currentWifiSsid == null) {
+                refreshWifiSsidLegacy()
+            }
+            if (prev != network) {
+                onLanStateChanged()
+            }
+        } else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+            val prev = ethernetNetwork
+            ethernetNetwork = network
+            if (prev != network) {
+                onLanStateChanged()
+            }
+        }
+    }
+
+    private fun handleNetworkLost(network: Network) {
+        var changed = false
+        if (wifiNetwork == network) {
+            wifiNetwork = null
+            currentWifiSsid = null
+            changed = true
+        }
+        if (ethernetNetwork == network) {
+            ethernetNetwork = null
+            changed = true
+        }
+        if (changed) {
+            onLanStateChanged()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun refreshWifiSsidLegacy() {
+        try {
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
+            val ssid = cleanSsid(wm.connectionInfo?.ssid)
+            if (ssid != null) {
+                currentWifiSsid = ssid
+            }
+        } catch (_: Exception) {
         }
     }
 
@@ -821,6 +909,12 @@ class AutoSyncKeepAliveService : Service() {
                         return
                     }
                     if (isAuthorized) {
+                        val wasConnected = isPcCurrentlyConnected()
+                        lastClientHeartbeatMillis.set(System.currentTimeMillis())
+                        lastConnectedPeerAlias = clientAlias
+                        if (!wasConnected) {
+                            refreshNotification()
+                        }
                         val hasPerm = DcimMediaHelper.hasPhotoPermission(this)
                         val body = JSONObject().apply {
                             put("status", "authorized")
@@ -856,6 +950,8 @@ class AutoSyncKeepAliveService : Service() {
                         writeTextResponse(output, 403, "Forbidden", "Unauthorized")
                         return
                     }
+                    lastClientHeartbeatMillis.set(System.currentTimeMillis())
+                    lastConnectedPeerAlias = clientAlias
                     val sinceMillis = queryParams["since"]?.toLongOrNull() ?: 0L
                     val includeVideos = queryParams["videos"] != "0"
                     val items = DcimMediaHelper.listCameraMedia(this, sinceMillis, includeVideos)
@@ -942,6 +1038,8 @@ class AutoSyncKeepAliveService : Service() {
 
                     totalSyncedCount.incrementAndGet()
                     lastPeerAlias = clientAlias
+                    lastConnectedPeerAlias = clientAlias
+                    lastClientHeartbeatMillis.set(System.currentTimeMillis())
                     lastSyncedAtMillis.set(System.currentTimeMillis())
                     lastFileName = cached?.fileName ?: id
                     refreshNotification()

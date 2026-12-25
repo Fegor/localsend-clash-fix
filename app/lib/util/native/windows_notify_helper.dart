@@ -25,3 +25,19 @@ Future<void> showWindowsSyncNotification({
     _logger.warning('Could not show Windows notification', e);
   }
 }
+
+/// Returns the connected Windows Wi-Fi SSID (or null when on Ethernet /
+/// disconnected / blocked by OS location settings).
+Future<String?> getWindowsWifiSsid() async {
+  if (kIsWeb || !Platform.isWindows) {
+    return null;
+  }
+  try {
+    final ssid = await _windowsNotifyChannel.invokeMethod<String>('getWifiSsid');
+    final trimmed = ssid?.trim();
+    return (trimmed != null && trimmed.isNotEmpty) ? trimmed : null;
+  } catch (e) {
+    _logger.warning('Could not read Windows Wi-Fi SSID', e);
+    return null;
+  }
+}
