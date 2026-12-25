@@ -1080,9 +1080,7 @@ class _AutoPhotoSyncCard extends StatelessWidget {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      state.batteryOptimizationIgnored
-                          ? '锁屏保活：请在系统耗电管理开启「允许完全后台行为、允许自启动」并在多任务上锁'
-                          : '防锁屏断开：先关闭电池优化，再开启「允许完全后台行为」并多任务上锁',
+                      state.batteryOptimizationIgnored ? '锁屏保活：请在系统耗电管理开启「允许完全后台行为、允许自启动」并在多任务上锁' : '防锁屏断开：先关闭电池优化，再开启「允许完全后台行为」并多任务上锁',
                       style: textTheme.bodySmall?.copyWith(color: colors.onSecondaryContainer),
                     ),
                   ),
