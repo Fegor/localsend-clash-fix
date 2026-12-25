@@ -16,6 +16,7 @@ class DeviceListTile extends StatelessWidget {
   final String? info;
   final double? progress;
   final VoidCallback? onTap;
+  final VoidCallback? onSendTap;
   final VoidCallback? onDetailsTap;
   final VoidCallback? onPullTap;
 
@@ -26,6 +27,7 @@ class DeviceListTile extends StatelessWidget {
     this.info,
     this.progress,
     this.onTap,
+    this.onSendTap,
     this.onDetailsTap,
     this.onPullTap,
   });
@@ -45,10 +47,25 @@ class DeviceListTile extends StatelessWidget {
           ],
         ],
       ),
-      trailing: onPullTap != null || onDetailsTap != null
+      trailing: onSendTap != null || onPullTap != null || onDetailsTap != null
           ? Row(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (onSendTap != null)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: FilledButton.icon(
+                      onPressed: onSendTap,
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      icon: const Icon(Icons.send_rounded, size: 15),
+                      label: const Text('Send'),
+                    ),
+                  ),
                 if (onPullTap != null)
                   Padding(
                     padding: const EdgeInsets.only(right: 4),
@@ -60,7 +77,7 @@ class DeviceListTile extends StatelessWidget {
                         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
                       icon: const Icon(Icons.download_rounded, size: 16),
-                      label: const Text('接收'),
+                      label: const Text('Receive'),
                     ),
                   ),
                 if (onDetailsTap != null)

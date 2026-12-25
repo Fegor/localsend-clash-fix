@@ -37,10 +37,11 @@ ThemeData _getLocalSendTheme(ColorMode colorMode, Color customColor, Brightness 
     fontFamily = switch (LocaleSettings.currentLocale) {
       AppLocale.ja => 'Yu Gothic UI',
       AppLocale.ko => 'Malgun Gothic',
+      AppLocale.zhCn => 'Microsoft YaHei UI',
       AppLocale.zhHk || AppLocale.zhTw => 'Microsoft JhengHei UI',
-      _ => 'Microsoft YaHei UI',
+      _ => 'Segoe UI',
     };
-    fontFamilyFallback = const ['Microsoft YaHei UI', 'Segoe UI', 'Microsoft YaHei'];
+    fontFamilyFallback = const ['Microsoft YaHei UI', 'Microsoft YaHei', 'Segoe UI'];
   } else if (checkPlatform([TargetPlatform.linux])) {
     fontFamily = switch (LocaleSettings.currentLocale) {
       AppLocale.ja => 'Noto Sans CJK JP',

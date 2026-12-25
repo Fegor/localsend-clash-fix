@@ -87,6 +87,22 @@ object DcimMediaHelper {
         return if (items.size > 500) items.takeLast(500) else items
     }
 
+    private fun isAllowedMediaPath(rawPath: String): Boolean {
+        val p = rawPath.lowercase(Locale.ROOT).replace('\\', '/')
+        if (p.contains("/.thumbnails") ||
+            p.contains("/cache/") ||
+            p.contains("/temp/") ||
+            p.contains("android/data/") ||
+            p.contains("android/obb/")
+        ) {
+            return false
+        }
+        return p.contains("dcim") ||
+            p.contains("weixin") ||
+            p.contains("wechat") ||
+            p.contains("screenshot")
+    }
+
     @Suppress("DEPRECATION")
     private fun queryDcimMedia(
         context: Context,
@@ -152,8 +168,8 @@ object DcimMediaHelper {
 
                     val dataPath = if (dataCol >= 0) cursor.getString(dataCol) else null
                     val relPath = if (relCol >= 0) cursor.getString(relCol) else null
-                    val pathCheck = (relPath ?: dataPath ?: "").lowercase(Locale.ROOT)
-                    if (!pathCheck.contains("dcim")) {
+                    val pathCheck = relPath ?: dataPath ?: ""
+                    if (!isAllowedMediaPath(pathCheck)) {
                         continue
                     }
 

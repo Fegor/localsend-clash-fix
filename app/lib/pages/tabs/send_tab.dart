@@ -142,13 +142,14 @@ class SendTab extends StatelessWidget {
                               },
                               child: Text(t.general.edit),
                             ),
-                            FilledButton.tonalIcon(
-                              onPressed: () async {
-                                await context.push(() => PullSharePage(files: vm.selectedFiles));
-                              },
-                              icon: const Icon(Icons.phonelink_rounded, size: 18),
-                              label: const Text('供对方拉取'),
-                            ),
+                            if (!checkPlatformIsDesktop())
+                              FilledButton.tonalIcon(
+                                onPressed: () async {
+                                  await context.push(() => PullSharePage(files: vm.selectedFiles));
+                                },
+                                icon: const Icon(Icons.phonelink_rounded, size: 18),
+                                label: const Text('供电脑拉取'),
+                              ),
                             ElevatedButton.icon(
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: Theme.of(context).colorScheme.primary,
@@ -238,6 +239,7 @@ class SendTab extends StatelessWidget {
                           device: device,
                           isFavorite: favoriteEntry != null,
                           nameOverride: favoriteEntry?.alias,
+                          onSendTap: vm.selectedFiles.isNotEmpty ? () async => await vm.onTapDevice(context, device) : null,
                           onDetailsTap: () async => await context.push(() => DeviceDetailsPage(device: device)),
                           onPullTap: device.ip != null && device.download
                               ? () async => await PullFromPeerDialog.open(

@@ -1,7 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:localsend_app/config/theme.dart';
-import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/pages/tabs/settings_tab_controller.dart';
 import 'package:localsend_app/provider/auto_photo_sync_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
@@ -12,13 +11,110 @@ import 'package:localsend_app/util/native/device_info_helper.dart';
 import 'package:localsend_app/util/native/macos_channel.dart';
 import 'package:localsend_app/util/native/pick_directory_path.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
-import 'package:localsend_app/widget/dialogs/text_field_with_actions.dart';
 import 'package:localsend_app/widget/responsive_list_view.dart';
 import 'package:localsend_app/widget/tv_focus_ring.dart';
 import 'package:refena_flutter/refena_flutter.dart';
+import 'package:routerino/routerino.dart';
 
 class SettingsTab extends StatelessWidget {
   const SettingsTab();
+
+  String _formatFolderButtonLabel(String? destination) {
+    if (destination == null || destination.isEmpty) {
+      return checkPlatform([TargetPlatform.android]) ? 'Internal / Download' : 'Downloads (Default)';
+    }
+    if (destination.startsWith('content://')) {
+      final decoded = Uri.decodeFull(destination);
+      final idx = decoded.indexOf('/tree/');
+      if (idx >= 0) {
+        final tail = decoded.substring(idx + 6);
+        final colonIdx = tail.indexOf(':');
+        if (colonIdx >= 0) {
+          final rel = tail.substring(colonIdx + 1);
+          return rel.isEmpty ? 'Internal Storage' : rel;
+        }
+      }
+    }
+    return destination;
+  }
+
+  Future<void> _showAliasDialog(BuildContext context, TextEditingController controller, Future<void> Function(String) onConfirm) async {
+    final originalText = controller.text;
+    final confirmed = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('Device Name'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.start,
+                children: [
+                  Tooltip(
+                    message: 'Random name',
+                    child: IconButton(
+                      onPressed: () {
+                        controller.text = generateRandomAlias();
+                      },
+                      icon: const Icon(Icons.casino),
+                    ),
+                  ),
+                  Tooltip(
+                    message: 'Use computer / device hostname',
+                    child: IconButton(
+                      onPressed: () async {
+                        final systemName = await getDeviceName();
+                        if (systemName == null || !dialogContext.mounted) {
+                          return;
+                        }
+                        if (ModalRoute.of(dialogContext)?.isCurrent ?? false) {
+                          controller.text = systemName;
+                        }
+                      },
+                      icon: const Icon(Icons.desktop_windows_rounded),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              TextFormField(
+                controller: controller,
+                textAlign: TextAlign.center,
+                autofocus: true,
+                onFieldSubmitted: (text) {
+                  if (text.trim().isNotEmpty) {
+                    dialogContext.pop(text);
+                  }
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => dialogContext.pop(),
+              child: const Text('Cancel'),
+            ),
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: controller,
+              builder: (context, value, _) => FilledButton(
+                onPressed: value.text.trim().isNotEmpty ? () => dialogContext.pop(controller.text) : null,
+                child: const Text('Save'),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed != null && confirmed.trim().isNotEmpty) {
+      final clean = confirmed.trim();
+      controller.text = clean;
+      await onConfirm(clean);
+    } else {
+      controller.text = originalText;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -29,94 +125,78 @@ class SettingsTab extends StatelessWidget {
         final autoSync = context.watch(autoPhotoSyncProvider);
         final colors = Theme.of(context).colorScheme;
         final boundLabel = autoSync.boundPhoneAliases.isNotEmpty
-            ? '仅同步：${autoSync.boundPhoneAliases.join('、')}（不会误连局域网其他手机）'
-            : '首次连接手机并授权后将自动 1 对 1 绑定';
+            ? 'Bound to ${autoSync.boundPhoneAliases.join(', ')} (ignores other phones on Wi-Fi)'
+            : 'Automatically binds 1-to-1 on first phone approval';
 
         return ResponsiveListView(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
           children: [
             if (checkPlatformIsDesktop())
               _SettingsSection(
-                title: '常规与后台',
+                title: 'General',
                 children: [
                   if (checkPlatformHasTray())
                     _BooleanEntry(
-                      label: '关闭窗口时最小化到托盘',
-                      description: '关闭后在后台持续同步，右下角托盘可随时打开',
+                      label: 'Minimize to tray on close',
+                      description: 'Keep auto-sync running in the background when closed',
                       value: vm.settings.minimizeToTray,
                       onChanged: (b) async {
                         await ref.notifier(settingsProvider).setMinimizeToTray(b);
                       },
                     ),
                   _BooleanEntry(
-                    label: '开机自动启动',
-                    description: '登录 Windows 后自动运行，回到办公室无感同步',
+                    label: 'Launch at startup',
+                    description: 'Start LocalSend automatically when signing in',
                     value: vm.autoStart,
                     onChanged: (_) => vm.onToggleAutoStart(context),
                   ),
                   if (vm.autoStart)
                     _BooleanEntry(
-                      label: '开机启动时最小化到托盘',
+                      label: 'Start minimized to tray',
                       value: vm.autoStartLaunchHidden,
                       onChanged: (_) => vm.onToggleAutoStartLaunchHidden(context),
                     ),
                 ],
               ),
             _SettingsSection(
-              title: '自动照片与视频同步',
+              title: 'Auto Photo & Video Sync',
               children: [
                 if (checkPlatformWithFileSystem())
-                  _SettingsEntry(
-                    label: '保存到文件夹',
-                    description: '也可在首页直接修改或打开',
-                    child: SizedBox(
-                      height: 36,
-                      child: TextButton(
-                        style: TextButton.styleFrom(
-                          backgroundColor: Theme.of(context).inputDecorationTheme.fillColor,
-                          shape: RoundedRectangleBorder(borderRadius: Theme.of(context).inputDecorationTheme.borderRadius),
-                          foregroundColor: colors.onSurface,
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                        ),
-                        onPressed: () async {
-                          final directory = await pickDirectoryPath();
-                          if (directory != null) {
-                            if (defaultTargetPlatform == TargetPlatform.macOS) {
-                              await persistDestinationFolderAccess(directory);
-                            }
-                            await ref.notifier(settingsProvider).setDestination(directory);
-                          }
-                        },
-                        child: Text(
-                          vm.settings.destination ?? t.settingsTab.receive.downloads,
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w500),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ),
+                  _ButtonEntry(
+                    label: 'Save folder',
+                    description: 'Also configurable directly on the Receive screen',
+                    buttonLabel: _formatFolderButtonLabel(vm.settings.destination),
+                    onTap: () async {
+                      final directory = await pickDirectoryPath();
+                      if (directory != null) {
+                        if (defaultTargetPlatform == TargetPlatform.macOS) {
+                          await persistDestinationFolderAccess(directory);
+                        }
+                        await ref.notifier(settingsProvider).setDestination(directory);
+                      }
+                    },
                   ),
                 if (checkPlatformIsDesktop()) ...[
                   _BooleanEntry(
-                    label: '按日期自动建子文件夹',
-                    description: '自动归档到 YYYY-MM-DD 子目录（例如 2026-12-25）',
+                    label: 'Organize by date (YYYY-MM-DD)',
+                    description: 'Sort synced photos & videos into daily subfolders',
                     value: autoSync.organizeByDate,
                     onChanged: (b) async {
                       await ref.notifier(autoPhotoSyncProvider).setOrganizeByDate(b);
                     },
                   ),
                   _BooleanEntry(
-                    label: '同时同步相机视频',
-                    description: '同步手机 DCIM 相册中的新视频（MP4 / MOV 等）',
+                    label: 'Sync videos',
+                    description: 'Include videos from Camera, WeChat & Screenshots',
                     value: autoSync.syncVideos,
                     onChanged: (b) async {
                       await ref.notifier(autoPhotoSyncProvider).setSyncVideos(b);
                     },
                   ),
                   _ButtonEntry(
-                    label: '已绑定手机',
+                    label: 'Paired phone',
                     description: boundLabel,
-                    buttonLabel: autoSync.boundPhoneAliases.isNotEmpty ? '解绑重配' : '未绑定',
+                    buttonLabel: autoSync.boundPhoneAliases.isNotEmpty ? 'Unpair' : 'Not paired',
                     onTap: autoSync.boundPhoneAliases.isNotEmpty
                         ? () async {
                             await ref.notifier(autoPhotoSyncProvider).unbindAllPhones();
@@ -126,17 +206,19 @@ class SettingsTab extends StatelessWidget {
                 ],
                 if (checkPlatform([TargetPlatform.android])) ...[
                   _ButtonEntry(
-                    label: '忽略电池优化',
-                    description: autoSync.batteryOptimizationIgnored ? '已允许：不限制基础电池优化' : '建议允许：避免锁屏后系统休眠网络',
-                    buttonLabel: autoSync.batteryOptimizationIgnored ? '已允许' : '去设置',
+                    label: 'Battery optimization',
+                    description: autoSync.batteryOptimizationIgnored
+                        ? 'Unrestricted: background network allowed while locked'
+                        : 'Allow unrestricted battery to prevent lock-screen drops',
+                    buttonLabel: autoSync.batteryOptimizationIgnored ? 'Allowed' : 'Allow',
                     onTap: () async {
                       await ref.notifier(autoPhotoSyncProvider).requestAndroidBatteryExemption();
                     },
                   ),
                   _ButtonEntry(
-                    label: '系统后台保活设置（防锁屏断开）',
-                    description: 'OPPO / ColorOS 请开启「允许完全后台行为」与「允许自启动」',
-                    buttonLabel: '打开设置',
+                    label: 'System background keep-alive',
+                    description: 'Enable background activity & auto-launch in App Info',
+                    buttonLabel: 'Open Settings',
                     onTap: () async {
                       await ref.notifier(autoPhotoSyncProvider).openOemBackgroundSettings();
                     },
@@ -144,7 +226,7 @@ class SettingsTab extends StatelessWidget {
                 ],
                 if (checkPlatformWithGallery())
                   _BooleanEntry(
-                    label: t.settingsTab.receive.saveToGallery,
+                    label: 'Save media to gallery',
                     value: vm.settings.saveToGallery,
                     onChanged: (b) async {
                       await ref.notifier(settingsProvider).setSaveToGallery(b);
@@ -153,102 +235,69 @@ class SettingsTab extends StatelessWidget {
               ],
             ),
             _SettingsSection(
-              title: '设备与局域网服务',
+              title: 'Device & Network',
               children: [
                 if (vm.serverState != null && vm.serverState!.alias != vm.settings.alias)
                   Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.only(bottom: 6),
                     child: Text(
-                      t.settingsTab.network.needRestart,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.warning),
+                      'Restart the local server to apply the new device name.',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.warning, fontSize: 11.5),
                     ),
                   ),
-                _SettingsEntry(
-                  label: t.settingsTab.network.alias,
-                  description: '默认获取本机设备名称，支持修改并持久化保存',
-                  child: TextFieldWithActions(
-                    name: t.settingsTab.network.alias,
-                    controller: vm.aliasController,
-                    allowEmpty: false,
-                    onSubmitted: (confirmedAlias) async {
-                      final alias = confirmedAlias.trim();
-                      vm.aliasController.text = alias;
-                      await ref.notifier(settingsProvider).setAlias(alias);
-                    },
-                    actions: [
-                      Tooltip(
-                        message: t.settingsTab.network.generateRandomAlias,
-                        child: IconButton(
-                          onPressed: () {
-                            final randomAlias = generateRandomAlias();
-                            vm.aliasController.text = randomAlias;
-                          },
-                          icon: const Icon(Icons.casino),
-                        ),
-                      ),
-                      Builder(
-                        builder: (dialogContext) => Tooltip(
-                          message: t.settingsTab.network.useSystemName,
-                          child: IconButton(
-                            onPressed: () async {
-                              final systemName = await getDeviceName();
-                              if (systemName == null || !dialogContext.mounted) {
-                                return;
-                              }
-
-                              final isDialogOpen = ModalRoute.of(dialogContext)?.isCurrent ?? false;
-                              if (!isDialogOpen) {
-                                return;
-                              }
-
-                              vm.aliasController.text = systemName;
-                            },
-                            icon: const Icon(Icons.desktop_windows_rounded),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+                _ButtonEntry(
+                  label: 'Device name',
+                  description: 'Defaults to this device hostname; click to rename',
+                  buttonLabel: vm.settings.alias,
+                  onTap: () async {
+                    await _showAliasDialog(context, vm.aliasController, (newAlias) async {
+                      await ref.notifier(settingsProvider).setAlias(newAlias);
+                    });
+                  },
                 ),
                 _SettingsEntry(
-                  label: '${t.settingsTab.network.server}${vm.serverState == null ? ' (${t.general.offline})' : ''}',
+                  label: vm.serverState == null ? 'Local server (Offline)' : 'Local server (Online)',
+                  description: 'Restart or stop the LAN discovery & receive service',
                   child: SizedBox(
-                    height: 36,
+                    height: 32,
                     child: DecoratedBox(
                       decoration: BoxDecoration(
                         color: Theme.of(context).inputDecorationTheme.fillColor,
-                        borderRadius: Theme.of(context).inputDecorationTheme.borderRadius,
+                        borderRadius: BorderRadius.circular(8),
                       ),
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                         children: [
                           if (vm.serverState == null)
                             Tooltip(
-                              message: t.general.start,
+                              message: 'Start server',
                               child: IconButton(
-                                visualDensity: VisualDensity.compact,
-                                iconSize: 20,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(minWidth: 36, minHeight: 32),
+                                iconSize: 18,
                                 onPressed: () => vm.onTapStartServer(context),
-                                icon: const Icon(Icons.play_arrow),
+                                icon: const Icon(Icons.play_arrow_rounded),
                               ),
                             )
                           else
                             Tooltip(
-                              message: t.general.restart,
+                              message: 'Restart server',
                               child: IconButton(
-                                visualDensity: VisualDensity.compact,
-                                iconSize: 20,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(minWidth: 36, minHeight: 32),
+                                iconSize: 18,
                                 onPressed: () => vm.onTapRestartServer(context),
-                                icon: const Icon(Icons.refresh),
+                                icon: const Icon(Icons.refresh_rounded),
                               ),
                             ),
                           Tooltip(
-                            message: t.general.stop,
+                            message: 'Stop server',
                             child: IconButton(
-                              visualDensity: VisualDensity.compact,
-                              iconSize: 20,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(minWidth: 36, minHeight: 32),
+                              iconSize: 18,
                               onPressed: vm.serverState == null ? null : vm.onTapStopServer,
-                              icon: const Icon(Icons.stop),
+                              icon: const Icon(Icons.stop_rounded),
                             ),
                           ),
                         ],
@@ -258,18 +307,18 @@ class SettingsTab extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 2),
             ref
                 .watch(versionProvider)
                 .maybeWhen(
                   data: (version) => Text(
-                    'LocalSend v${version.version} · Jeff Modified · 局域网免防火墙全自动同步',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                    'LocalSend v${version.version} · Jeff Modified',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
                     textAlign: TextAlign.center,
                   ),
                   orElse: () => Text(
-                    'LocalSend v1.19.8 · Jeff Modified · 局域网免防火墙全自动同步',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                    'LocalSend v1.19.9 · Jeff Modified',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
                     textAlign: TextAlign.center,
                   ),
                 ),
@@ -291,7 +340,7 @@ class _SettingsEntry extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.only(bottom: 6),
       child: Row(
         children: [
           Expanded(
@@ -300,7 +349,7 @@ class _SettingsEntry extends StatelessWidget {
               children: [
                 Text(
                   label,
-                  style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500),
+                  style: textTheme.bodyMedium?.copyWith(fontSize: 13.5, fontWeight: FontWeight.w500),
                 ),
                 if (description != null)
                   Text(
@@ -317,7 +366,7 @@ class _SettingsEntry extends StatelessWidget {
           ),
           const SizedBox(width: 12),
           SizedBox(
-            width: 150,
+            width: 152,
             child: child,
           ),
         ],
@@ -326,7 +375,6 @@ class _SettingsEntry extends StatelessWidget {
   }
 }
 
-/// A specialized version of [_SettingsEntry].
 class _BooleanEntry extends StatelessWidget {
   final String label;
   final bool value;
@@ -343,9 +391,9 @@ class _BooleanEntry extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final borderRadius = theme.inputDecorationTheme.borderRadius;
+    final borderRadius = BorderRadius.circular(8);
     final toggle = Transform.scale(
-      scale: 0.85,
+      scale: 0.78,
       child: Switch(
         value: value,
         onChanged: onChanged,
@@ -362,7 +410,7 @@ class _BooleanEntry extends StatelessWidget {
         description: description,
         child: Container(
           width: double.infinity,
-          height: 36,
+          height: 32,
           decoration: BoxDecoration(
             color: theme.inputDecorationTheme.fillColor,
             borderRadius: borderRadius,
@@ -381,7 +429,7 @@ class _BooleanEntry extends StatelessWidget {
         child: TvFocusRing(
           shape: RoundedRectangleBorder(borderRadius: borderRadius),
           child: Ink(
-            height: 36,
+            height: 32,
             decoration: BoxDecoration(
               color: theme.inputDecorationTheme.fillColor,
               borderRadius: borderRadius,
@@ -394,7 +442,6 @@ class _BooleanEntry extends StatelessWidget {
   }
 }
 
-/// A specialized version of [_SettingsEntry].
 class _ButtonEntry extends StatelessWidget {
   final String label;
   final String buttonLabel;
@@ -414,18 +461,20 @@ class _ButtonEntry extends StatelessWidget {
       label: label,
       description: description,
       child: SizedBox(
-        height: 36,
+        height: 32,
         child: TextButton(
           style: TextButton.styleFrom(
             backgroundColor: Theme.of(context).inputDecorationTheme.fillColor,
-            shape: RoundedRectangleBorder(borderRadius: Theme.of(context).inputDecorationTheme.borderRadius),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
             foregroundColor: Theme.of(context).colorScheme.onSurface,
             padding: const EdgeInsets.symmetric(horizontal: 10),
           ),
           onPressed: onTap,
           child: Text(
             buttonLabel,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w500),
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 12.5, fontWeight: FontWeight.w500),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
           ),
         ),
@@ -445,20 +494,29 @@ class _SettingsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.only(bottom: 8),
       child: Card(
         margin: EdgeInsets.zero,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.4)),
+        ),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+          padding: const EdgeInsets.fromLTRB(14, 9, 14, 4),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
                 title,
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                  color: colors.primary,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 6),
               ...children,
             ],
           ),
