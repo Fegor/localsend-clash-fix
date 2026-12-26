@@ -12,7 +12,7 @@
 #endif
 
 #define MyAppName "LanDrop"
-#define MyAppVersion "2.0.0"
+#define MyAppVersion "2.0.1"
 #define MyAppPublisher "Jeff"
 #define MyAppURL "https://github.com/Fegor/localsend-clash-fix"
 #define MyAppExeName "LanDrop.exe"

@@ -456,7 +456,7 @@ class AutoSyncKeepAliveService : Service() {
         builder
             .setContentTitle("LanDrop · Auto-Sync Active")
             .setContentText(contentText)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.mipmap.ic_launcher_monochrome)
             .setContentIntent(pi)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -513,7 +513,7 @@ class AutoSyncKeepAliveService : Service() {
             val notif = builder
                 .setContentTitle("Allow \"$pcAlias\" to auto-sync photos?")
                 .setContentText("Tap to open LanDrop and choose \"Always Allow\" once for automatic sync")
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.mipmap.ic_launcher_monochrome)
                 .setContentIntent(pi)
                 .setAutoCancel(true)
                 .build()
