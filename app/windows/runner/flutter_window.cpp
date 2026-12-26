@@ -186,7 +186,7 @@ void FlutterWindow::ShowBalloonNotification(const std::string& title,
   nid.uFlags = NIF_ICON | NIF_TIP | NIF_INFO;
   nid.hIcon =
       ::LoadIcon(::GetModuleHandle(nullptr), MAKEINTRESOURCE(IDI_APP_ICON));
-  wcsncpy_s(nid.szTip, L"LocalSend - Jeff Modified", _TRUNCATE);
+  wcsncpy_s(nid.szTip, L"LanDrop", _TRUNCATE);
   wcsncpy_s(nid.szInfoTitle, wide_title.c_str(), _TRUNCATE);
   wcsncpy_s(nid.szInfo, wide_body.c_str(), _TRUNCATE);
   nid.dwInfoFlags = NIIF_INFO;

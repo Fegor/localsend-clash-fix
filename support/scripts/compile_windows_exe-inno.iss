@@ -11,11 +11,11 @@
   #define ResultDir "D:\inno-result"
 #endif
 
-#define MyAppName "LocalSend"
-#define MyAppVersion "1.19.9"
-#define MyAppPublisher "Tien Nam Do"
-#define MyAppURL "https://localsend.org"
-#define MyAppExeName "LocalSend.exe"
+#define MyAppName "LanDrop"
+#define MyAppVersion "2.0.0"
+#define MyAppPublisher "Jeff"
+#define MyAppURL "https://github.com/Fegor/localsend-clash-fix"
+#define MyAppExeName "LanDrop.exe"
 #define MyAppMsixHelper "localsend_msix_helper.msix"
 
 [Setup]
@@ -35,7 +35,7 @@ DisableProgramGroupPage=yes
 ;PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir={#ResultDir}
-OutputBaseFilename=localsend
+OutputBaseFilename=landrop
 SetupIconFile={#PayloadDir}\logo.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma
@@ -110,7 +110,7 @@ Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -Command Add-Ap
 [UninstallRun]
 ; [UninstallRun] runs before any file is removed. LocalSend may still be running (e.g. hidden in the tray after autostart),
 ; which would keep its exe and DLLs in use. Terminate the instances started from this installation, also those of other users.
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""$exe = Join-Path $PWD.Path '{#MyAppExeName}'; Get-Process LocalSend, localsend_app -ErrorAction SilentlyContinue | Where-Object Path -eq $exe | ForEach-Object {{ $_.Kill(); $_.WaitForExit(10000) }"""; WorkingDir: {app}; Flags: runhidden waituntilterminated; RunOnceId: "CloseApp"
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""$exe = Join-Path $PWD.Path '{#MyAppExeName}'; Get-Process LanDrop, LocalSend, localsend_app -ErrorAction SilentlyContinue | Where-Object Path -eq $exe | ForEach-Object {{ $_.Kill(); $_.WaitForExit(10000) }"""; WorkingDir: {app}; Flags: runhidden waituntilterminated; RunOnceId: "CloseApp"
 ; The app itself, not this installer, creates the "Send to" shortcut on its first start (context_menu_helper.dart). Remove it if it
 ; starts this installation. This runs in 64-bit PowerShell because a 32-bit process, like the uninstaller, reads a shortcut
 ; into C:\Program Files as C:\Program Files (x86).

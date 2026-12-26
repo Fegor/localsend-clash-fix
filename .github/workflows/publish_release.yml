@@ -12,12 +12,12 @@ on:
         required: true
         type: string
       version:
-        description: "Release version (e.g. 1.19.9)"
-        default: "1.19.9"
+        description: "Release version (e.g. 2.0.0)"
+        default: "2.0.0"
         type: string
       tag:
         description: "Release tag"
-        default: "v1.19.9-jeff-mod"
+        default: "v2.0.0"
         type: string
 
 permissions:
@@ -48,9 +48,9 @@ jobs:
       - name: Rename Android APKs
         run: |
           cd release-assets
-          mv app-arm64-v8a-release.apk "LocalSend-${{ inputs.version }}-JeffMod-android-arm64-v8a.apk"
-          mv app-armeabi-v7a-release.apk "LocalSend-${{ inputs.version }}-JeffMod-android-armeabi-v7a.apk"
-          mv app-x86_64-release.apk "LocalSend-${{ inputs.version }}-JeffMod-android-x86_64.apk"
+          mv app-arm64-v8a-release.apk "LanDrop-v${{ inputs.version }}-Android-arm64-v8a.apk"
+          mv app-armeabi-v7a-release.apk "LanDrop-v${{ inputs.version }}-Android-armeabi-v7a.apk"
+          mv app-x86_64-release.apk "LanDrop-v${{ inputs.version }}-Android-x86_64.apk"
           ls -lh
 
       - name: Create GitHub Release
@@ -61,11 +61,11 @@ jobs:
           gh release create "${{ inputs.tag }}" release-assets/* \
             --repo "${{ github.repository }}" \
             --target main \
-            --title "LocalSend v${{ inputs.version }} · Jeff Modified" \
-            --notes "LocalSend v${{ inputs.version }} · Jeff Modified（Clash Verge 修复 + 绕过企业防火墙全自动照片/视频同步）：
-          - 首页顶部新增醒目「同一 Wi-Fi」连接提醒、局域网 IP 显示与 v${{ inputs.version }} · Jeff Modified 版本标识
-          - 「保存到文件夹」直接放到首页接收界面，支持一键更改和打开；移除不使用的「通过链接接收」
-          - 自动按拍摄日期建子文件夹（YYYY-MM-DD）并同时自动同步手机相机照片与视频
-          - 同步完成后在 Windows 11 右下角弹出原生通知，显示同步数量与保存目录
-          - 极简设置页：删除主题/配色/语言/置顶/捐赠等冗余项，默认开启「关闭时最小化到托盘」
-          - Windows 程序更名为 LocalSend.exe，新增单文件安装包（Setup.exe）告别零散 DLL，并对 Rust 二进制做体积瘦身"
+            --title "LanDrop v${{ inputs.version }} · by Jeff" \
+            --notes "LanDrop v${{ inputs.version }} · by Jeff (Apple AirDrop Redesign + Zero-Touch LAN Sync):
+          - Brand new Apple / AirDrop minimalist UI across Windows 11 and Android (Frosted Light & Dark 1-click toggle, Apple System Blue accent, zero scrollbars on 900x600 desktop)
+          - Unified 100% English interface ready for international teams
+          - Rebranded as LanDrop (LanDrop.exe, LanDrop-v${{ inputs.version }}-Windows-Setup.exe, Android app icon LanDrop)
+          - Redesigned unified Wi-Fi & IP status bar with actionable offline guidance and clickable Network Details
+          - New frosted About LanDrop sheet in Settings explaining automatic sync, outbound firewall/VPN bypass, and 1-to-1 local pairing
+          - Preserves all core capabilities: Clash Verge bypass, CrowdStrike enterprise firewall outbound pull (port 53318), Camera + WeChat + Screenshots auto-sync into YYYY-MM-DD folders, disk deduplication, and native Android lock-screen keep-alive"

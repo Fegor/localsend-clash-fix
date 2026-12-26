@@ -158,10 +158,10 @@ class PersistenceService {
       }
     }
 
-    // Locale configuration upon persistence initialisation to prevent unlocalised Alias generation
+    // Default to unified English UI on fresh installs so international colleagues see clean English
     final persistedLocale = prefs.getString(_localeKey);
     if (persistedLocale == null) {
-      await LocaleSettings.useDeviceLocale();
+      await LocaleSettings.setLocale(AppLocale.en);
     } else {
       await LocaleSettings.setLocaleRaw(persistedLocale);
     }
@@ -301,9 +301,9 @@ class PersistenceService {
   ThemeMode getTheme() {
     final value = _prefs.getString(_themeKey);
     if (value == null) {
-      return ThemeMode.system;
+      return ThemeMode.light;
     }
-    return ThemeMode.values.firstWhereOrNull((theme) => theme.name == value) ?? ThemeMode.system;
+    return ThemeMode.values.firstWhereOrNull((theme) => theme.name == value) ?? ThemeMode.light;
   }
 
   Future<void> setTheme(ThemeMode theme) async {

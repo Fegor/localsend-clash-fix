@@ -588,7 +588,7 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
           lastSyncedAt: lastAt != null ? DateTime.fromMillisecondsSinceEpoch(lastAt) : null,
         );
         if (totalCount > 0) {
-          unawaited(updateTrayTooltip('LocalSend · Jeff Modified · 已自动同步 $totalCount 个文件'));
+          unawaited(updateTrayTooltip('LanDrop · Synced $totalCount items'));
         }
       } else {
         state = state.copyWith(
@@ -1122,19 +1122,19 @@ class AutoPhotoSyncNotifier extends Notifier<AutoPhotoSyncState> {
       if (totalBatchDownloaded > 0) {
         final summaryParts = <String>[];
         if (downloadedPhotos > 0) {
-          summaryParts.add('$downloadedPhotos 张照片');
+          summaryParts.add('$downloadedPhotos ${downloadedPhotos == 1 ? 'photo' : 'photos'}');
         }
         if (downloadedVideos > 0) {
-          summaryParts.add('$downloadedVideos 个视频');
+          summaryParts.add('$downloadedVideos ${downloadedVideos == 1 ? 'video' : 'videos'}');
         }
-        final summary = summaryParts.join('、');
+        final summary = summaryParts.join(' & ');
         unawaited(
           showWindowsSyncNotification(
-            title: 'LocalSend · Jeff Modified',
-            body: '已自动同步 $summary（来自 $phoneAlias）\n保存位置：$baseDestDir',
+            title: 'LanDrop · Auto Sync Complete',
+            body: 'Synced $summary from $phoneAlias\nSaved to: $baseDestDir',
           ),
         );
-        unawaited(updateTrayTooltip('LocalSend · Jeff Modified · 已自动同步 ${state.totalSyncedCount} 个文件'));
+        unawaited(updateTrayTooltip('LanDrop · Synced ${state.totalSyncedCount} items'));
       }
 
       return (reached: true, onlineAlias: phoneAlias, pendingApprovalAlias: null);

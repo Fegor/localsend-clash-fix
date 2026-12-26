@@ -1,4 +1,4 @@
-name: Build Windows & Android (Jeff Modified)
+name: Build LanDrop Windows & Android
 
 on:
   workflow_dispatch:
@@ -68,7 +68,7 @@ jobs:
           Copy-Item -Path "support\build\windows\x64\*" -Destination "${{ runner.temp }}\inno" -Recurse
           New-Item -ItemType Directory -Force -Path "${{ runner.temp }}\inno-result" | Out-Null
           iscc /DSkipSignTool /DSkipMsixHelper "/DPayloadDir=${{ runner.temp }}\inno" "/DResultDir=${{ runner.temp }}\inno-result" support\scripts\compile_windows_exe-inno.iss
-          Copy-Item -Path "${{ runner.temp }}\inno-result\localsend.exe" -Destination "app\LocalSend-${{ steps.meta.outputs.version }}-JeffMod-Setup.exe"
+          Copy-Item -Path "${{ runner.temp }}\inno-result\landrop.exe" -Destination "app\LanDrop-v${{ steps.meta.outputs.version }}-Windows-Setup.exe"
 
       - name: Package portable Windows build
         working-directory: app
@@ -79,16 +79,16 @@ jobs:
           Copy-Item ../support/build/windows/x64/vcruntime140_1.dll build/windows/x64/runner/Release/
           Remove-Item -ErrorAction SilentlyContinue build/windows/x64/runner/Release/localsend_msix_helper.msix
           Remove-Item -ErrorAction SilentlyContinue build/windows/x64/runner/Release/install_msix_helper.ps1
-          Remove-Item -ErrorAction SilentlyContinue build/windows/x64/runner/Release/LocalSend.exe.manifest
-          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath "LocalSend-${{ steps.meta.outputs.version }}-JeffMod-windows-x64-portable.zip"
+          Remove-Item -ErrorAction SilentlyContinue build/windows/x64/runner/Release/LanDrop.exe.manifest
+          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath "LanDrop-v${{ steps.meta.outputs.version }}-Windows-x64-Portable.zip"
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v6
         with:
           name: localsend-windows-x64
           path: |
-            app/LocalSend-${{ steps.meta.outputs.version }}-JeffMod-Setup.exe
-            app/LocalSend-${{ steps.meta.outputs.version }}-JeffMod-windows-x64-portable.zip
+            app/LanDrop-v${{ steps.meta.outputs.version }}-Windows-Setup.exe
+            app/LanDrop-v${{ steps.meta.outputs.version }}-Windows-x64-Portable.zip
           if-no-files-found: error
 
   build_android_apk:

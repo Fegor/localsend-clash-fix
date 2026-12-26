@@ -439,11 +439,11 @@ class AutoSyncKeepAliveService : Service() {
         val peer = lastConnectedPeerAlias ?: lastPeerAlias
         val pcOnline = isPcCurrentlyConnected()
         val contentText = when {
-            !wifiConnected -> "等待连接 Wi-Fi（外出省电待机中）"
-            pcOnline && !peer.isNullOrEmpty() && count > 0 -> "已连接 $peer · 已自动同步 $count 个文件"
-            pcOnline && !peer.isNullOrEmpty() -> "已连接 $peer · 自动同步照片和视频中"
-            count > 0 && !peer.isNullOrEmpty() -> "Wi-Fi 在线 · 已自动同步 $count 个文件至 $peer"
-            else -> "Wi-Fi 在线 · 等待电脑端连接自动同步"
+            !wifiConnected -> "Waiting for Wi-Fi (low-power standby)"
+            pcOnline && !peer.isNullOrEmpty() && count > 0 -> "Connected to $peer · Synced $count items"
+            pcOnline && !peer.isNullOrEmpty() -> "Connected to $peer · Auto-sync active"
+            count > 0 && !peer.isNullOrEmpty() -> "Wi-Fi online · Synced $count items to $peer"
+            else -> "Wi-Fi online · Waiting for PC to connect"
         }
 
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -454,7 +454,7 @@ class AutoSyncKeepAliveService : Service() {
         }
 
         builder
-            .setContentTitle("LocalSend · 自动同步运行中")
+            .setContentTitle("LanDrop · Auto-Sync Active")
             .setContentText(contentText)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(pi)
@@ -511,8 +511,8 @@ class AutoSyncKeepAliveService : Service() {
                 Notification.Builder(this)
             }
             val notif = builder
-                .setContentTitle("允许「$pcAlias」自动同步照片？")
-                .setContentText("点击打开 LocalSend 并点一次「始终允许」，之后永久全自动同步")
+                .setContentTitle("Allow \"$pcAlias\" to auto-sync photos?")
+                .setContentText("Tap to open LanDrop and choose \"Always Allow\" once for automatic sync")
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentIntent(pi)
                 .setAutoCancel(true)

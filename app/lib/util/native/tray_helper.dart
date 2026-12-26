@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:localsend_app/gen/assets.gen.dart';
-import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/provider/animation_provider.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:logging/logging.dart';
@@ -52,29 +51,29 @@ Future<void> initTray() async {
     final items = [
       tm.MenuItem(
         key: TrayEntry.open.name,
-        label: '打开主界面',
+        label: 'Open LanDrop',
       ),
       if (checkPlatform([TargetPlatform.windows])) ...[
         tm.MenuItem(
           key: TrayEntry.openFolder.name,
-          label: '打开照片文件夹',
+          label: 'Open Save Folder',
         ),
         tm.MenuItem(
           key: TrayEntry.syncNow.name,
-          label: '立即检查同步',
+          label: 'Sync Now',
         ),
       ],
       tm.MenuItem.separator(),
       tm.MenuItem(
         key: TrayEntry.close.name,
-        label: defaultTargetPlatform == TargetPlatform.windows ? t.tray.closeWindows : t.tray.close,
+        label: 'Quit LanDrop',
       ),
     ];
     await tm.trayManager.setContextMenu(tm.Menu(items: items));
     // No Linux implementation for setToolTip available as of tray_manager 0.2.2
     // https://pub.dev/packages/tray_manager#api
     if (!checkPlatform([TargetPlatform.linux])) {
-      await tm.trayManager.setToolTip('LocalSend · Jeff Modified');
+      await tm.trayManager.setToolTip('LanDrop');
     }
   } catch (e) {
     _logger.warning('Failed to init tray', e);
