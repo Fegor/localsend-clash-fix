@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -224,7 +225,7 @@ class _LanDropBeaconState extends State<LanDropBeacon> with SingleTickerProvider
   void _syncAnimation() {
     if (widget.animate && (widget.connected || widget.syncing)) {
       if (!_controller.isAnimating) {
-        _controller.repeat();
+        unawaited(_controller.repeat());
       }
     } else {
       if (_controller.isAnimating) {
