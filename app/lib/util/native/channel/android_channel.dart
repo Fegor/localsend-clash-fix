@@ -285,6 +285,51 @@ Future<bool> requestLocationPermissionAndroid() async {
   }
 }
 
+Future<List<String>> getSupportedAbisAndroid() async {
+  try {
+    final list = await _methodChannel.invokeMethod<List>('getSupportedAbis');
+    return list?.cast<String>().toList() ?? const [];
+  } catch (e) {
+    _logger.warning('Could not read Android supported ABIs', e);
+    return const [];
+  }
+}
+
+Future<String?> fetchHttpsTextAndroid(String url) async {
+  try {
+    return await _methodChannel.invokeMethod<String>('fetchHttpsText', {'url': url});
+  } catch (e) {
+    _logger.warning('Android native HTTPS fetch failed', e);
+    return null;
+  }
+}
+
+Future<bool> downloadUpdateFileAndroid({
+  required String url,
+  required String savePath,
+  required void Function(int receivedBytes, int totalBytes) onProgress,
+}) async {
+  _methodChannel.setMethodCallHandler((call) async {
+    if (call.method == 'updateDownloadProgress') {
+      final args = (call.arguments as Map?)?.cast<String, dynamic>();
+      if (args != null) {
+        final received = (args['received'] as num?)?.toInt() ?? 0;
+        final total = (args['total'] as num?)?.toInt() ?? 0;
+        onProgress(received, total);
+      }
+    }
+  });
+  try {
+    final ok = await _methodChannel.invokeMethod<bool>('downloadUpdateFile', {
+      'url': url,
+      'savePath': savePath,
+    });
+    return ok ?? false;
+  } finally {
+    _methodChannel.setMethodCallHandler(null);
+  }
+}
+
 @MappableClass()
 class PickDirectoryResult with PickDirectoryResultMappable {
   final String directoryUri;

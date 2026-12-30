@@ -27,8 +27,12 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.io.BufferedInputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.net.DatagramSocket
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -62,6 +66,7 @@ class MainActivity : FlutterActivity() {
     @Volatile
     private var ethernetNetwork: Network? = null
     private val networkBindExecutor = Executors.newSingleThreadExecutor()
+    private val updateExecutor = Executors.newSingleThreadExecutor()
 
     /// share_handler drops share intents arriving via onNewIntent while the Dart side
     /// is not subscribed to its media stream yet, which happens when this singleTask
@@ -86,6 +91,7 @@ class MainActivity : FlutterActivity() {
         unregisterLanNetworkBypass()
         releaseMulticastLock()
         networkBindExecutor.shutdownNow()
+        updateExecutor.shutdownNow()
         super.onDestroy()
     }
 
@@ -427,8 +433,164 @@ class MainActivity : FlutterActivity() {
                     }
                 }
 
+                "getSupportedAbis" -> {
+                    result.success(Build.SUPPORTED_ABIS.toList())
+                }
+
+                "fetchHttpsText" -> {
+                    val urlStr = call.argument<String>("url")
+                    if (urlStr.isNullOrBlank()) {
+                        result.error("INVALID_ARGS", "Missing url", null)
+                    } else {
+                        updateExecutor.execute {
+                            try {
+                                val text = fetchHttpsTextViaActiveNetwork(urlStr)
+                                runOnUiThread { result.success(text) }
+                            } catch (e: Exception) {
+                                runOnUiThread { result.error("FETCH_ERROR", e.message, null) }
+                            }
+                        }
+                    }
+                }
+
+                "downloadUpdateFile" -> {
+                    val urlStr = call.argument<String>("url")
+                    val savePath = call.argument<String>("savePath")
+                    if (urlStr.isNullOrBlank() || savePath.isNullOrBlank()) {
+                        result.error("INVALID_ARGS", "Missing url or savePath", null)
+                    } else {
+                        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
+                        updateExecutor.execute {
+                            try {
+                                downloadFileViaActiveNetwork(urlStr, savePath) { received, total ->
+                                    runOnUiThread {
+                                        channel.invokeMethod(
+                                            "updateDownloadProgress",
+                                            mapOf("received" to received, "total" to total),
+                                        )
+                                    }
+                                }
+                                runOnUiThread { result.success(true) }
+                            } catch (e: Exception) {
+                                runOnUiThread { result.error("DOWNLOAD_ERROR", e.message, null) }
+                            }
+                        }
+                    }
+                }
+
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    private fun openConnectionViaActiveNetwork(urlStr: String): HttpURLConnection {
+        val url = URL(urlStr)
+        val cm = applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val activeNet = cm?.activeNetwork
+        val conn = if (activeNet != null) {
+            try {
+                activeNet.openConnection(url) as HttpURLConnection
+            } catch (_: Exception) {
+                url.openConnection() as HttpURLConnection
+            }
+        } else {
+            url.openConnection() as HttpURLConnection
+        }
+        conn.connectTimeout = 20_000
+        conn.readTimeout = 30_000
+        conn.instanceFollowRedirects = false
+        conn.setRequestProperty("User-Agent", "LanDrop-Updater")
+        return conn
+    }
+
+    private fun isAllowedGithubHost(url: URL): Boolean {
+        if (!url.protocol.equals("https", ignoreCase = true)) return false
+        val host = url.host.lowercase(Locale.US)
+        return host == "api.github.com" || host == "github.com" || host.endsWith(".githubusercontent.com")
+    }
+
+    private fun fetchHttpsTextViaActiveNetwork(urlStr: String): String {
+        val url = URL(urlStr)
+        if (!isAllowedGithubHost(url)) {
+            throw SecurityException("Blocked host: ${url.host}")
+        }
+        val conn = openConnectionViaActiveNetwork(urlStr)
+        conn.setRequestProperty("Accept", "application/vnd.github+json")
+        return try {
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+            if (code !in 200..299) {
+                throw IllegalStateException("GitHub API HTTP $code")
+            }
+            body
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun downloadFileViaActiveNetwork(
+        initialUrl: String,
+        savePath: String,
+        onProgress: (Long, Long) -> Unit,
+    ) {
+        var currentUrl = initialUrl
+        var conn: HttpURLConnection? = null
+        try {
+            for (hop in 0 until 6) {
+                val parsed = URL(currentUrl)
+                if (!isAllowedGithubHost(parsed)) {
+                    throw SecurityException("Blocked redirect host: ${parsed.host}")
+                }
+                val nextConn = openConnectionViaActiveNetwork(currentUrl)
+                val code = nextConn.responseCode
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    val location = nextConn.getHeaderField("Location")
+                    nextConn.disconnect()
+                    if (location.isNullOrBlank()) {
+                        throw IllegalStateException("Redirect missing Location")
+                    }
+                    currentUrl = URL(parsed, location).toString()
+                    continue
+                }
+                conn = nextConn
+                break
+            }
+
+            val activeConn = conn ?: throw IllegalStateException("Too many redirects")
+            val code = activeConn.responseCode
+            if (code !in 200..299) {
+                throw IllegalStateException("Download HTTP $code")
+            }
+            val total = activeConn.contentLengthLong
+            val outFile = File(savePath)
+            outFile.parentFile?.mkdirs()
+
+            var received = 0L
+            var lastReportAt = 0L
+            BufferedInputStream(activeConn.inputStream).use { input ->
+                FileOutputStream(outFile).use { output ->
+                    val buf = ByteArray(16 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        output.write(buf, 0, n)
+                        received += n
+                        val now = System.currentTimeMillis()
+                        if (now - lastReportAt >= 150L) {
+                            lastReportAt = now
+                            onProgress(received, total)
+                        }
+                    }
+                    output.flush()
+                }
+            }
+            onProgress(received, total)
+            if (received < 100 * 1024) {
+                throw IllegalStateException("Downloaded APK is incomplete")
+            }
+        } finally {
+            conn?.disconnect()
         }
     }
 

@@ -12,12 +12,12 @@ on:
         required: true
         type: string
       version:
-        description: "Release version (e.g. 2.0.2)"
-        default: "2.0.2"
+        description: "Release version (e.g. 2.1.0)"
+        default: "2.1.0"
         type: string
       tag:
         description: "Release tag"
-        default: "v2.0.2"
+        default: "v2.1.0"
         type: string
 
 permissions:
@@ -62,9 +62,9 @@ jobs:
             --repo "${{ github.repository }}" \
             --target main \
             --title "LanDrop v${{ inputs.version }} · by Jeff" \
-            --notes "LanDrop v${{ inputs.version }} · by Jeff (Security Hardening + Custom Ports + Apple AirDrop UI):
-          - Security hardening: migrated default ports from well-known 53317/53318 to custom private high ports 47831 (discovery/transfer) and 47832 (outbound auto photo/video sync) with seamless auto-migration for existing paired devices
-          - Deep clean: stripped all unused external domains (public.localsend.org, stun.localsend.org, external web links) and removed proprietary in_app_purchase dependency from BOTH Windows and Android release builds (0 outbound internet endpoints)
-          - Official Apple System Blue LanDrop icons across Windows (.exe, taskbar, tray, installer) and Android (adaptive launcher, quick tile, monochrome status bar)
-          - Full Apple / AirDrop minimalist UI (Frosted Light & Dark 1-click toggle, unified English, zero scrollbars, frosted About LanDrop sheet)
-          - Preserves Clash Verge bypass, CrowdStrike enterprise firewall outbound pull, Camera + WeChat + Screenshots auto-sync into YYYY-MM-DD folders, deduplication, and native Android lock-screen keep-alive"
+            --notes "LanDrop v${{ inputs.version }} · by Jeff (One-Click Self-Updater + Security Hardening):
+          - Built-in manual Software Update in Settings (zero background phoning home; only contacts GitHub Releases when you click Check)
+          - Windows 1-click upgrade: downloads Setup.exe with live progress, silently replaces files, and automatically relaunches the new LanDrop.exe
+          - Android 1-click upgrade: auto-detects device CPU ABI, downloads matching APK through active system/Clash route without disturbing LAN sockets, and opens Android native Update installer
+          - Custom private high ports 47831 (discovery/transfer) and 47832 (outbound auto photo/video sync)
+          - Zero telemetry / zero unused external URLs / proprietary in_app_purchase stripped on both Windows & Android"

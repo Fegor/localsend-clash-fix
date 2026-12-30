@@ -7,6 +7,7 @@ import 'package:localsend_app/provider/local_ip_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/provider/version_provider.dart';
 import 'package:localsend_app/util/alias_generator.dart';
+import 'package:localsend_app/util/native/app_update_helper.dart';
 import 'package:localsend_app/util/native/device_info_helper.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:refena_flutter/refena_flutter.dart';
@@ -293,6 +294,30 @@ class SettingsTab extends StatelessWidget {
                       ],
                     ),
                   ),
+                  _SettingRow(
+                    label: 'Software update',
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          versionLabel,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                            color: c.textSecondary,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        LanDropTintedPill(
+                          label: 'Check',
+                          icon: Icons.system_update_alt_rounded,
+                          height: 29,
+                          onPressed: () => showLanDropUpdateDialog(context),
+                        ),
+                      ],
+                    ),
+                  ),
                 ],
               ),
             ] else ...[
@@ -392,6 +417,29 @@ class SettingsTab extends StatelessWidget {
                       onPressed: () async {
                         await context.push(() => const ReceiveHistoryPage());
                       },
+                    ),
+                  ),
+                  _SettingRow(
+                    label: 'Software update',
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          versionLabel,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                            color: c.textSecondary,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        LanDropTintedPill(
+                          label: 'Check',
+                          height: 28,
+                          onPressed: () => showLanDropUpdateDialog(context),
+                        ),
+                      ],
                     ),
                   ),
                 ],
@@ -495,9 +543,9 @@ class _SettingRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = LanDropColors.of(context);
     return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 42),
+      constraints: const BoxConstraints(minHeight: 40),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 5),
         child: Row(
           children: [
             Expanded(
