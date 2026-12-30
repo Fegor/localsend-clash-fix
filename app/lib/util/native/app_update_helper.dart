@@ -287,16 +287,13 @@ Future<void> _installDownloadedPackage({
   required bool isPortableWindows,
 }) async {
   if (checkPlatform([TargetPlatform.windows])) {
-    final args = isPortableWindows
-        ? const <String>[]
-        : const <String>['/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/CLOSEAPPLICATIONS'];
+    final args = isPortableWindows ? const <String>[] : const <String>['/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/CLOSEAPPLICATIONS'];
     await Process.start(
       filePath,
       args,
       mode: ProcessStartMode.detached,
     );
     await exitApp();
-    return;
   }
 
   if (checkPlatform([TargetPlatform.android])) {
