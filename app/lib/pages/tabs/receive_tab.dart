@@ -21,6 +21,7 @@ import 'package:localsend_app/util/native/open_folder.dart';
 import 'package:localsend_app/util/native/pick_directory_path.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/widget/dialogs/pull_from_peer_dialog.dart';
+import 'package:localsend_isolates/constants.dart';
 import 'package:localsend_isolates/model/device.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
@@ -127,7 +128,7 @@ class _ReceiveTabState extends State<ReceiveTab> with Refena {
       barrierColor: Colors.black.withValues(alpha: 0.28),
       builder: (dialogContext) {
         final c = LanDropColors.of(dialogContext);
-        final port = serverState?.port ?? 53317;
+        final port = serverState?.port ?? defaultPort;
         return Dialog(
           backgroundColor: c.cardElevated,
           shape: RoundedRectangleBorder(

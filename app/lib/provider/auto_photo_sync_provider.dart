@@ -13,6 +13,7 @@ import 'package:localsend_app/util/native/channel/android_channel.dart';
 import 'package:localsend_app/util/native/directories.dart';
 import 'package:localsend_app/util/native/tray_helper.dart';
 import 'package:localsend_app/util/native/windows_notify_helper.dart';
+import 'package:localsend_isolates/constants.dart';
 import 'package:localsend_isolates/model/device.dart';
 import 'package:localsend_isolates/util/network_interfaces.dart';
 import 'package:logging/logging.dart';
@@ -201,14 +202,18 @@ class _TrackedPhone {
     'syncedIds': syncedIds,
   };
 
-  factory _TrackedPhone.fromJson(Map<String, dynamic> json) => _TrackedPhone(
-    fingerprint: json['fingerprint'] as String,
-    alias: json['alias'] as String? ?? 'Phone',
-    lastIp: json['lastIp'] as String? ?? '',
-    basePort: (json['basePort'] as num?)?.toInt() ?? 53317,
-    baselineMillis: (json['baselineMillis'] as num?)?.toInt() ?? DateTime.now().subtract(const Duration(hours: 24)).millisecondsSinceEpoch,
-    syncedIds: (json['syncedIds'] as List?)?.cast<String>().toList() ?? <String>[],
-  );
+  factory _TrackedPhone.fromJson(Map<String, dynamic> json) {
+    final rawPort = (json['basePort'] as num?)?.toInt();
+    final migratedPort = (rawPort == null || rawPort == 53317) ? defaultPort : rawPort;
+    return _TrackedPhone(
+      fingerprint: json['fingerprint'] as String,
+      alias: json['alias'] as String? ?? 'Phone',
+      lastIp: json['lastIp'] as String? ?? '',
+      basePort: migratedPort,
+      baselineMillis: (json['baselineMillis'] as num?)?.toInt() ?? DateTime.now().subtract(const Duration(hours: 24)).millisecondsSinceEpoch,
+      syncedIds: (json['syncedIds'] as List?)?.cast<String>().toList() ?? <String>[],
+    );
+  }
 }
 
 class _SyncCandidate {

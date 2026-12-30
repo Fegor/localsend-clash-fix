@@ -12,12 +12,12 @@ on:
         required: true
         type: string
       version:
-        description: "Release version (e.g. 2.0.0)"
-        default: "2.0.0"
+        description: "Release version (e.g. 2.0.2)"
+        default: "2.0.2"
         type: string
       tag:
         description: "Release tag"
-        default: "v2.0.0"
+        default: "v2.0.2"
         type: string
 
 permissions:
@@ -62,10 +62,9 @@ jobs:
             --repo "${{ github.repository }}" \
             --target main \
             --title "LanDrop v${{ inputs.version }} · by Jeff" \
-            --notes "LanDrop v${{ inputs.version }} · by Jeff (Apple AirDrop Redesign + Zero-Touch LAN Sync):
-          - Brand new Apple / AirDrop minimalist UI across Windows 11 and Android (Frosted Light & Dark 1-click toggle, Apple System Blue accent, zero scrollbars on 900x600 desktop)
-          - Unified 100% English interface ready for international teams
-          - Rebranded as LanDrop (LanDrop.exe, LanDrop-v${{ inputs.version }}-Windows-Setup.exe, Android app icon LanDrop)
-          - Redesigned unified Wi-Fi & IP status bar with actionable offline guidance and clickable Network Details
-          - New frosted About LanDrop sheet in Settings explaining automatic sync, outbound firewall/VPN bypass, and 1-to-1 local pairing
-          - Preserves all core capabilities: Clash Verge bypass, CrowdStrike enterprise firewall outbound pull (port 53318), Camera + WeChat + Screenshots auto-sync into YYYY-MM-DD folders, disk deduplication, and native Android lock-screen keep-alive"
+            --notes "LanDrop v${{ inputs.version }} · by Jeff (Security Hardening + Custom Ports + Apple AirDrop UI):
+          - Security hardening: migrated default ports from well-known 53317/53318 to custom private high ports 47831 (discovery/transfer) and 47832 (outbound auto photo/video sync) with seamless auto-migration for existing paired devices
+          - Deep clean: stripped all unused external domains (public.localsend.org, stun.localsend.org, external web links) and removed proprietary in_app_purchase dependency from BOTH Windows and Android release builds (0 outbound internet endpoints)
+          - Official Apple System Blue LanDrop icons across Windows (.exe, taskbar, tray, installer) and Android (adaptive launcher, quick tile, monochrome status bar)
+          - Full Apple / AirDrop minimalist UI (Frosted Light & Dark 1-click toggle, unified English, zero scrollbars, frosted About LanDrop sheet)
+          - Preserves Clash Verge bypass, CrowdStrike enterprise firewall outbound pull, Camera + WeChat + Screenshots auto-sync into YYYY-MM-DD folders, deduplication, and native Android lock-screen keep-alive"

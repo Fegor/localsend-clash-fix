@@ -362,8 +362,10 @@ class MainActivity : FlutterActivity() {
                 }
 
                 "startNativeAutoSyncService" -> {
-                    val syncPort = (call.argument<Number>("syncPort")?.toInt()) ?: 53318
-                    val basePort = (call.argument<Number>("basePort")?.toInt()) ?: 53317
+                    val rawSyncPort = call.argument<Number>("syncPort")?.toInt()
+                    val rawBasePort = call.argument<Number>("basePort")?.toInt()
+                    val syncPort = if (rawSyncPort == null || rawSyncPort == 53318) 47832 else rawSyncPort
+                    val basePort = if (rawBasePort == null || rawBasePort == 53317) 47831 else rawBasePort
                     val alias = call.argument<String>("alias") ?: (Build.MODEL ?: "Android")
                     val phoneId = call.argument<String>("phoneId") ?: ""
                     val deviceModel = call.argument<String>("deviceModel") ?: (Build.BRAND ?: "Android")

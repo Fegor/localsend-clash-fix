@@ -352,7 +352,11 @@ class PersistenceService {
   }
 
   int getPort() {
-    return _prefs.getInt(_portKey) ?? defaultPort;
+    final stored = _prefs.getInt(_portKey);
+    if (stored == null || stored == 53317) {
+      return defaultPort;
+    }
+    return stored;
   }
 
   Future<void> setPort(int port) async {

@@ -762,7 +762,7 @@ Future<void> showLanDropAboutDialog(BuildContext context, {required String versi
                   badgeFg: c.greenText,
                   title: 'Works Behind Firewalls & VPNs',
                   description:
-                      'PC initiates outbound LAN pulls (port 53318) with direct local routing — '
+                      'PC initiates outbound LAN pulls (port 47832) with direct local routing — '
                       'bypassing strict enterprise firewalls (CrowdStrike) and Clash/VPN tunnels.',
                 ),
                 const SizedBox(height: 9),

@@ -800,7 +800,8 @@ class AutoSyncKeepAliveService : Service() {
         if (phoneId.isEmpty()) return
 
         val alias = prefs.getString(KEY_ALIAS, Build.MODEL ?: "Android") ?: "Android"
-        val basePort = prefs.getInt(KEY_BASE_PORT, 53317)
+        val rawBasePort = prefs.getInt(KEY_BASE_PORT, 47831)
+        val basePort = if (rawBasePort == 53317) 47831 else rawBasePort
         val deviceModel = prefs.getString(KEY_DEVICE_MODEL, Build.BRAND ?: "Android") ?: "Android"
         val group = prefs.getString(KEY_MULTICAST_GROUP, "224.0.0.167") ?: "224.0.0.167"
 
@@ -840,7 +841,8 @@ class AutoSyncKeepAliveService : Service() {
     @Synchronized
     private fun startOrRestartHttpServer() {
         val prefs = applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val desiredPort = prefs.getInt(KEY_SYNC_PORT, 53318)
+        val rawDesiredPort = prefs.getInt(KEY_SYNC_PORT, 47832)
+        val desiredPort = if (rawDesiredPort == 53318) 47832 else rawDesiredPort
         if (serverSocket != null && !serverSocket!!.isClosed && currentBoundPort == desiredPort) {
             return
         }

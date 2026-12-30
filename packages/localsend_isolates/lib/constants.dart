@@ -10,8 +10,8 @@
 const protocolVersion = '2.2';
 
 /// The default http server port and
-/// and multicast port.
-const defaultPort = 53317;
+/// and multicast port (custom private high port for LanDrop).
+const defaultPort = 47831;
 
 /// The default discovery timeout in milliseconds.
 /// This is the time the discovery server waits for responses.
